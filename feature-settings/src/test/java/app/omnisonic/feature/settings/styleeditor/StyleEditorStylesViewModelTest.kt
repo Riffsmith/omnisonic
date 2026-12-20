@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import app.omnisonic.core.data.style.FileStyleDerivationStore
 import app.omnisonic.core.data.style.StyleAssetSource
+import app.omnisonic.core.data.style.StyleDeleteOutcome
 import app.omnisonic.core.data.style.StyleDerivationStore
 import app.omnisonic.core.data.style.StyleMutationCoordinator
 import app.omnisonic.core.data.style.StyleOrigin
@@ -28,12 +29,15 @@ import app.omnisonic.style.StyleTokenResolver
 import com.google.common.truth.Truth.assertThat
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -125,10 +129,75 @@ class StyleEditorStylesViewModelTest {
         }
     }
 
+    /** A pointer store whose writes fail only while [fail] is set. */
+    private class SwitchableFailingDataStore(initial: Preferences = emptyPreferences()) :
+        DataStore<Preferences> {
+
+        var fail = false
+
+        private val state = MutableStateFlow(initial)
+
+        override val data: Flow<Preferences> = state
+
+        override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+            if (fail) throw IOException("pointer write failed")
+            val next = transform(state.value)
+            state.value = next
+            return next
+        }
+    }
+
+    /**
+     * Blocks the first metadata write so a mutation can hold the coordinator's
+     * lock while a test places a real pointer switch before the next mutation.
+     */
+    private class GatedDerivationStore : StyleDerivationStore {
+
+        private val recorded = linkedMapOf<String, String>()
+
+        private var gated = false
+
+        val firstSetStarted = CompletableDeferred<Unit>()
+
+        val release = CompletableDeferred<Unit>()
+
+        override fun baseOf(customId: String): String? = recorded[customId]
+
+        override fun entries(): Map<String, String> = recorded.toMap()
+
+        override fun set(customId: String, baseId: String): Boolean {
+            if (!gated) {
+                gated = true
+                firstSetStarted.complete(Unit)
+                runBlocking { release.await() }
+            }
+            recorded[customId] = baseId
+            return true
+        }
+
+        override fun clear(customId: String): Boolean {
+            recorded.remove(customId)
+            return true
+        }
+    }
+
+    /** A derivation store whose metadata write never commits. */
+    private class FailingDerivationStore : StyleDerivationStore {
+
+        override fun baseOf(customId: String): String? = null
+
+        override fun entries(): Map<String, String> = emptyMap()
+
+        override fun set(customId: String, baseId: String): Boolean = false
+
+        override fun clear(customId: String): Boolean = true
+    }
+
     private class Graph(
         val viewModel: StyleEditorViewModel,
         val store: StyleProfileStore,
         val repository: StyleRepository,
+        val coordinator: StyleMutationCoordinator,
         val derivations: StyleDerivationStore,
         val dataStore: DataStore<Preferences>,
         val writes: WriteCounter,
@@ -152,6 +221,9 @@ class StyleEditorStylesViewModelTest {
     private fun graph(
         dataStore: DataStore<Preferences> = CountingDataStore(),
         failWrites: () -> Boolean = { false },
+        derivations: StyleDerivationStore = FileStyleDerivationStore(
+            File(tempDir, "style-derivations.json"),
+        ),
     ): Graph {
         val writes = WriteCounter()
         val repository = StyleRepository(
@@ -171,7 +243,6 @@ class StyleEditorStylesViewModelTest {
         repository.write(midDocument)
         repository.write(zetaDocument)
         writes.count = 0
-        val derivations = FileStyleDerivationStore(File(tempDir, "style-derivations.json"))
         val store = StyleProfileStore(
             dataStore = dataStore,
             repository = repository,
@@ -189,9 +260,16 @@ class StyleEditorStylesViewModelTest {
             store.activeProfile.map { state -> (state as? StyleProfileState.Resolved)?.document },
         )
         return Graph(
-            viewModel = StyleEditorViewModel(store, tokenSource, repository, coordinator),
+            viewModel = StyleEditorViewModel(
+                store,
+                tokenSource,
+                repository,
+                coordinator,
+                mainDispatcher,
+            ),
             store = store,
             repository = repository,
+            coordinator = coordinator,
             derivations = derivations,
             dataStore = dataStore,
             writes = writes,
@@ -579,6 +657,83 @@ class StyleEditorStylesViewModelTest {
         }
 
     @Test
+    fun `confirming deletion of an active externally missing file finishes the deleted selection`() =
+        runTest {
+            val graph = graph()
+            loaded(graph)
+            graph.viewModel.pick("mid")
+            withTimeout(5_000) {
+                graph.viewModel.stylesState.first { it.activeId == "mid" && it.pendingStyleId == null }
+            }
+            graph.viewModel.setCornerScale(CornerRoundness.LARGE)
+            withTimeout(5_000) { graph.viewModel.hubState.first { it.undoAvailable } }
+            assertThat(graph.derivations.set("mid", "alpha")).isTrue()
+            graph.viewModel.beginDelete("mid")
+            withTimeout(5_000) { graph.viewModel.stylesState.first { it.confirmTarget != null } }
+            val midFile = File(stylesDir(), "mid${StyleRepository.FILE_SUFFIX}")
+            val writesBeforeDelete = graph.writes.count
+            assertThat(graph.repository.delete("mid")).isEqualTo(StyleDeleteOutcome.Deleted("mid"))
+
+            graph.viewModel.confirm()
+
+            val deleted = withTimeout(5_000) {
+                graph.viewModel.stylesState.first {
+                    it.activeId == "alpha" && it.pendingCommandId == null
+                }
+            }
+            withTimeout(5_000) { graph.viewModel.hubState.first { !it.undoAvailable } }
+            assertThat(deleted.fallbackReason).isEqualTo(StyleEditorFallbackReason.DELETED_SELECTION)
+            assertThat(deleted.commandFailure).isNull()
+            assertThat(deleted.confirmTarget).isNull()
+            assertThat(deleted.activeStyleName).isEqualTo("Alpha")
+            assertThat(deleted.previewTokens).isEqualTo(StyleTokenResolver.resolve(alphaDocument))
+            assertThat(deleted.entries.none { it.id == "mid" }).isTrue()
+            assertThat(midFile.exists()).isFalse()
+            assertThat(File(stylesDir(), "zeta${StyleRepository.FILE_SUFFIX}").isFile).isTrue()
+            assertThat(withTimeout(5_000) { graph.store.activeId.first() }).isNull()
+            assertThat(graph.derivations.baseOf("mid")).isNull()
+            assertThat(graph.writes.count).isEqualTo(writesBeforeDelete)
+            assertThat(graph.viewModel.hubState.value.undoAvailable).isFalse()
+        }
+
+    @Test
+    fun `confirming deletion of an inactive externally missing file keeps typed not found`() = runTest {
+        val graph = graph()
+        loaded(graph)
+        graph.viewModel.pick("mid")
+        withTimeout(5_000) {
+            graph.viewModel.stylesState.first { it.activeId == "mid" && it.pendingStyleId == null }
+        }
+        graph.viewModel.setCornerScale(CornerRoundness.LARGE)
+        withTimeout(5_000) { graph.viewModel.hubState.first { it.undoAvailable } }
+        assertThat(graph.derivations.set("mid", "alpha")).isTrue()
+        assertThat(graph.derivations.set("zeta", "alpha")).isTrue()
+        graph.viewModel.beginDelete("zeta")
+        withTimeout(5_000) { graph.viewModel.stylesState.first { it.confirmTarget != null } }
+        val writesBeforeDelete = graph.writes.count
+        assertThat(graph.repository.delete("zeta")).isEqualTo(StyleDeleteOutcome.Deleted("zeta"))
+
+        graph.viewModel.confirm()
+
+        val missing = withTimeout(5_000) {
+            graph.viewModel.stylesState.first {
+                it.pendingCommandId == null && it.commandFailure != null
+            }
+        }
+        assertThat(missing.activeId).isEqualTo("mid")
+        assertThat(missing.fallbackReason).isNull()
+        assertThat(missing.confirmTarget?.styleId).isEqualTo("zeta")
+        assertThat(missing.commandFailure?.kind).isEqualTo(StyleEditorCommandKind.DELETE)
+        assertThat(missing.commandFailure?.styleId).isEqualTo("zeta")
+        assertThat(missing.commandFailure?.partial).isFalse()
+        assertThat(withTimeout(5_000) { graph.store.activeId.first() }).isEqualTo("mid")
+        assertThat(graph.derivations.baseOf("zeta")).isNull()
+        assertThat(graph.derivations.baseOf("mid")).isEqualTo("alpha")
+        assertThat(graph.writes.count).isEqualTo(writesBeforeDelete)
+        assertThat(graph.viewModel.hubState.value.undoAvailable).isTrue()
+    }
+
+    @Test
     fun `a damaged user file is listed for attention and never becomes the active style`() = runTest {
         val broken = damagedFile("broken")
         val graph = graph()
@@ -718,5 +873,194 @@ class StyleEditorStylesViewModelTest {
             assertThat(deleted.entries.map { it.id })
                 .containsExactly("alpha", "beta", "mid", "zeta")
                 .inOrder()
+        }
+
+    @Test
+    fun `deleting the active damaged style reports the deleted selection from the pointer`() =
+        runTest {
+            val broken = damagedFile("broken")
+            val graph = graph(
+                dataStore = CountingDataStore(
+                    mutablePreferencesOf(stringPreferencesKey("style.active_id") to "broken"),
+                ),
+            )
+            withTimeout(5_000) {
+                graph.viewModel.stylesState.first {
+                    it.fallbackReason == StyleEditorFallbackReason.DAMAGED_SELECTION
+                }
+            }
+
+            graph.viewModel.beginDelete("broken")
+            val confirming = withTimeout(5_000) {
+                graph.viewModel.stylesState.first { it.confirmTarget != null }
+            }
+            assertThat(confirming.confirmTarget?.action)
+                .isEqualTo(StyleEditorConfirmAction.RECOVERY_DELETE)
+
+            graph.viewModel.confirm()
+
+            // Ownership came from the pointer ("broken"), not from the resolved
+            // fallback ("alpha"), so the deleted-selection notice shows.
+            val deleted = withTimeout(5_000) {
+                graph.viewModel.stylesState.first {
+                    it.fallbackReason == StyleEditorFallbackReason.DELETED_SELECTION &&
+                        it.confirmTarget == null
+                }
+            }
+            assertThat(deleted.commandFailure).isNull()
+            assertThat(broken.exists()).isFalse()
+            assertThat(deleted.entries.none { it.id == "broken" }).isTrue()
+            assertThat(withTimeout(5_000) { graph.store.activeId.first() }).isNull()
+        }
+
+    @Test
+    fun `a pointer failure after the active file's deletion keeps the failure visible and ends the session`() =
+        runTest {
+            val pointerStore = SwitchableFailingDataStore()
+            val graph = graph(dataStore = pointerStore)
+            loaded(graph)
+            graph.viewModel.pick("mid")
+            withTimeout(5_000) {
+                graph.viewModel.stylesState.first {
+                    it.activeId == "mid" && it.pendingStyleId == null
+                }
+            }
+            graph.viewModel.setCornerScale(CornerRoundness.LARGE)
+            withTimeout(5_000) { graph.viewModel.hubState.first { it.undoAvailable } }
+            val midFile = File(stylesDir(), "mid${StyleRepository.FILE_SUFFIX}")
+            assertThat(midFile.isFile).isTrue()
+
+            pointerStore.fail = true
+            graph.viewModel.beginDelete("mid")
+            withTimeout(5_000) { graph.viewModel.stylesState.first { it.confirmTarget != null } }
+            graph.viewModel.confirm()
+
+            val failed = withTimeout(5_000) {
+                graph.viewModel.stylesState.first {
+                    it.commandFailure != null && it.pendingCommandId == null
+                }
+            }
+            // The file was removed but the pointer write failed: a truthful Partial,
+            // never a silent success — and the active selection is reported deleted.
+            assertThat(failed.commandFailure?.kind).isEqualTo(StyleEditorCommandKind.DELETE)
+            assertThat(failed.commandFailure?.partial).isTrue()
+            assertThat(failed.fallbackReason)
+                .isEqualTo(StyleEditorFallbackReason.DELETED_SELECTION)
+            assertThat(midFile.exists()).isFalse()
+            assertThat(withTimeout(5_000) { graph.store.activeId.first() }).isEqualTo("mid")
+            assertThat(graph.viewModel.hubState.value.undoAvailable).isFalse()
+        }
+
+    @Test
+    fun `deleting a user shadow of a built-in reports the deleted selection when the pointer write fails`() =
+        runTest {
+            val pointer = SwitchableFailingDataStore(
+                mutablePreferencesOf(stringPreferencesKey("style.active_id") to "alpha"),
+            )
+            val graph = graph(dataStore = pointer)
+            assertThat(graph.repository.write(StyleDocument(id = "alpha", name = "Alpha shadow")))
+                .isInstanceOf(StyleWriteOutcome.Written::class.java)
+            withTimeout(5_000) {
+                graph.viewModel.stylesState.first { listing ->
+                    listing.entries.any { it.id == "alpha" && it.origin == StyleOrigin.USER }
+                }
+            }
+            // A real edit gives the session an entry the deletion must drop.
+            graph.viewModel.setCornerScale(CornerRoundness.LARGE)
+            withTimeout(5_000) { graph.viewModel.hubState.first { it.undoAvailable } }
+            val shadowFile = File(stylesDir(), "alpha${StyleRepository.FILE_SUFFIX}")
+            assertThat(shadowFile.isFile).isTrue()
+
+            pointer.fail = true
+            graph.viewModel.beginDelete("alpha")
+            withTimeout(5_000) { graph.viewModel.stylesState.first { it.confirmTarget != null } }
+            graph.viewModel.confirm()
+
+            val deleted = withTimeout(5_000) {
+                graph.viewModel.stylesState.first {
+                    it.commandFailure != null && it.pendingCommandId == null
+                }
+            }
+            assertThat(deleted.commandFailure?.kind).isEqualTo(StyleEditorCommandKind.DELETE)
+            assertThat(deleted.commandFailure?.partial).isTrue()
+            // The user file is gone even though a plain read now resolves the
+            // built-in with that id: the feedback and cleanup follow the mutation.
+            assertThat(shadowFile.exists()).isFalse()
+            assertThat((graph.repository.read("alpha") as StyleReadResult.Loaded).origin)
+                .isEqualTo(StyleOrigin.BUILT_IN)
+            assertThat(deleted.fallbackReason)
+                .isEqualTo(StyleEditorFallbackReason.DELETED_SELECTION)
+            assertThat(graph.viewModel.hubState.value.undoAvailable).isFalse()
+        }
+
+    @Test
+    fun `a pointer switch during confirmation is not reported as an active deletion`() = runTest {
+        // One scheduler for the test body and the ViewModel's scope, so the
+        // confirmation's pre-command ownership read runs before the switch.
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val derivations = GatedDerivationStore()
+        val graph = graph(derivations = derivations)
+        loaded(graph)
+        graph.viewModel.pick("mid")
+        withTimeout(5_000) {
+            graph.viewModel.stylesState.first {
+                it.activeId == "mid" && it.pendingStyleId == null
+            }
+        }
+        val midFile = File(stylesDir(), "mid${StyleRepository.FILE_SUFFIX}")
+
+        // Hold the coordinator's lock with another mutation, start the delete so
+        // its pre-command ownership read sees "mid", then switch the pointer and
+        // only then let the delete reach its authoritative snapshot.
+        val holder = launch(Dispatchers.IO) {
+            graph.coordinator.importWrite(StyleDocument(id = "held", name = "Held"))
+        }
+        derivations.firstSetStarted.await()
+        graph.viewModel.beginDelete("mid")
+        withTimeout(5_000) { graph.viewModel.stylesState.first { it.confirmTarget != null } }
+        graph.viewModel.confirm()
+        testScheduler.advanceUntilIdle()
+
+        graph.store.switch("zeta")
+        withTimeout(5_000) {
+            graph.viewModel.stylesState.first { it.activeId == "zeta" }
+        }
+        derivations.release.complete(Unit)
+        holder.join()
+
+        val done = withTimeout(5_000) {
+            graph.viewModel.stylesState.first {
+                it.entries.none { entry -> entry.id == "mid" } && it.pendingCommandId == null
+            }
+        }
+        assertThat(done.commandFailure).isNull()
+        assertThat(done.activeId).isEqualTo("zeta")
+        // The deletion really was inactive, so no stale notice or session clear.
+        assertThat(done.fallbackReason).isNull()
+        assertThat(midFile.exists()).isFalse()
+        assertThat(withTimeout(5_000) { graph.store.activeId.first() }).isEqualTo("zeta")
+    }
+
+    @Test
+    fun `a duplicate whose derivation metadata cannot be recorded is reported as a partial copy`() =
+        runTest {
+            val graph = graph(derivations = FailingDerivationStore())
+            val initial = loaded(graph)
+
+            graph.viewModel.duplicate("beta")
+
+            val failed = withTimeout(5_000) {
+                graph.viewModel.stylesState.first {
+                    it.commandFailure != null && it.pendingCommandId == null
+                }
+            }
+            val failure = failed.commandFailure ?: error("expected a typed duplicate failure")
+            assertThat(failure.kind).isEqualTo(StyleEditorCommandKind.DUPLICATE)
+            assertThat(failure.partial).isTrue()
+            // The copy file did commit: the failure says so instead of claiming
+            // nothing was added, and the active style never moved.
+            assertThat(failed.entries.size).isEqualTo(initial.entries.size + 1)
+            assertThat(failed.activeId).isEqualTo(initial.activeId)
+            assertThat(stylesDir().listFiles()?.map { it.name }?.sorted()).hasSize(3)
         }
 }

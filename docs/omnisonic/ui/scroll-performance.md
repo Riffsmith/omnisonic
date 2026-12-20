@@ -564,8 +564,9 @@ gfxinfo. If adding a module is too big for Phase 5, park it in
 ### P4 — Composition micro-costs (`:feature-library`)
 
 - Replace `BoxWithConstraints` in `CoverImage` with a size the caller already
-  knows: grid tiles derive it from `LayoutTokens.gridColumnsFor` + page padding
-  + grid spacing; rows pass `ImageryTokens.listThumbSize`. Use
+  knows: grid tiles derive it from the active list's `ResolvedListGeometry`
+  columns + page padding + its resolved spacing; rows pass
+  `ImageryTokens.listThumbSize`. Use
   `Modifier.onSizeChanged { }` + `remember` only as the fallback for measured
   cells. Removes one subcomposition per tile.
 - Hoist `NumberFormat.getIntegerInstance()` (header) and replace

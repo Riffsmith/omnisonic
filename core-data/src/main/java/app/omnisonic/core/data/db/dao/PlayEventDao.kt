@@ -3,6 +3,7 @@ package app.omnisonic.core.data.db.dao
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
+import app.omnisonic.core.data.db.HomeSongRow
 import app.omnisonic.core.data.db.PlaybackDay
 import app.omnisonic.core.data.db.ProfileScope
 import app.omnisonic.core.data.db.RecentPlayRow
@@ -102,6 +103,52 @@ interface PlayEventDao {
 
     suspend fun countRecentPlays(scope: ProfileScope): Int =
         countRecentPlaysRaw(scope.excludedProviderIds.joinToString(","))
+
+    /**
+     * Home Recently played (D-111): one row per song at its latest play —
+     * `playedAtMs` then event id descending — then capped. Only `played = 1`
+     * rows are candidates, so a skip never surfaces as a recent play. The
+     * NOT EXISTS pair is the dedupe: a newer play of the same song (by
+     * timestamp, then event id) hides this one. Song/album joins stay LEFT so
+     * an event whose synced row was pruned still lists with its external id as
+     * the title (the [RecentPlayRow] fallback).
+     */
+    @Query(
+        """
+        SELECT play_events.providerId AS providerId,
+            play_events.externalId AS externalId,
+            play_events.id AS eventId,
+            play_events.playedAtMs AS playedAtMs,
+            songs.id AS songRowId,
+            COALESCE(songs.title, play_events.externalId) AS title,
+            songs.displayArtist AS displayArtist,
+            albums.title AS albumTitle,
+            songs.imagePath AS imagePath,
+            NULL AS favoriteAt
+        FROM play_events
+        LEFT JOIN songs ON songs.providerId = play_events.providerId
+            AND songs.externalId = play_events.externalId
+        LEFT JOIN albums ON albums.id = songs.albumId
+        WHERE play_events.played = 1
+            AND instr(',' || :excludedProviderIdsCsv || ',', ',' || play_events.providerId || ',') = 0
+            AND NOT EXISTS (
+                SELECT 1 FROM play_events newer
+                WHERE newer.providerId = play_events.providerId
+                    AND newer.externalId = play_events.externalId
+                    AND newer.played = 1
+                    AND (
+                        newer.playedAtMs > play_events.playedAtMs
+                        OR (newer.playedAtMs = play_events.playedAtMs AND newer.id > play_events.id)
+                    )
+            )
+        ORDER BY play_events.playedAtMs DESC, play_events.id DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun homeRecentPlayedSongsRaw(excludedProviderIdsCsv: String, limit: Int): List<HomeSongRow>
+
+    suspend fun homeRecentPlayedSongs(scope: ProfileScope, limit: Int): List<HomeSongRow> =
+        homeRecentPlayedSongsRaw(scope.excludedProviderIds.joinToString(","), limit)
 
     @Query("SELECT COUNT(*) FROM play_events")
     suspend fun count(): Int

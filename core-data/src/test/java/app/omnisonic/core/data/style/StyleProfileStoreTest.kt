@@ -316,7 +316,7 @@ class StyleProfileStoreTest {
               "app": {},
               "home": {},
               "pages": {},
-              "nowPlaying": {"expanded": {"portrait": {"blocks": [{"kind": "QUEUE"}]}}}
+              "nowPlaying": {"expanded": {"portrait": {"blocks": [{"kind": "QUEUE"}, {"kind": "CONTROLS"}]}}}
             }
         """.trimIndent() + "\n"
         store("partial", partial)
@@ -328,7 +328,7 @@ class StyleProfileStoreTest {
         val state = resolved(store.activeProfile.first())
         assertThat(state.document.id).isEqualTo("partial")
         assertThat(state.document.nowPlaying.expanded.portrait.blocks.map { it.kind })
-            .containsExactly(NowPlayingBlockKind.QUEUE)
+            .containsExactly(NowPlayingBlockKind.QUEUE, NowPlayingBlockKind.CONTROLS)
         assertThat(state.document.nowPlaying.expanded.landscape.blocks)
             .isEqualTo(StyleExpandedPlayer.DEFAULT_BLOCKS)
     }

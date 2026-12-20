@@ -27,6 +27,7 @@ activityCompose = "1.9.2"
 lifecycle = "2.8.6"
 coroutines = "1.8.1"
 androidxHiltNavigationCompose = "1.2.0"
+materialColorUtilities = "3.0.1"
 
 [libraries]
 # Android / Compose
@@ -77,6 +78,10 @@ okhttp-tls = { group = "com.squareup.okhttp3", name = "okhttp-tls", version.ref 
 
 # Compression
 zstd-jni = { group = "com.github.luben", name = "zstd-jni", version.ref = "zstdJni" }
+
+# Colour derivation (D-119: Apache-2.0 module under the MIT MaterialKolor wrapper,
+# Kotlin 2.2.0, Android API 17+, pure hct/dynamiccolor/scheme API with no Compose or Context)
+material-color-utilities = { group = "com.materialkolor", name = "material-color-utilities", version.ref = "materialColorUtilities" }
 
 # Coil
 coil = { group = "io.coil-kt.coil3", name = "coil", version.ref = "coil" }

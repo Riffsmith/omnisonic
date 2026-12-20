@@ -68,7 +68,7 @@ class StyleValidationTest {
     fun `the editor message format is path-qualified with array indexes`() {
         val rejected = rejected(
             document(
-                nowPlaying = """{"compact":{"buttons":[{"action":"PREVIOUS"},{"action":"NEXT"},{"action":7}]}}""",
+                nowPlaying = """{"compact":{"buttons":[{"action":"PREVIOUS"},{"action":"PLAY_PAUSE"},{"action":7}]}}""",
             ),
         )
 
@@ -81,7 +81,7 @@ class StyleValidationTest {
     fun `an unknown enum name is rejected at its nested array index`() {
         val rejected = rejected(
             document(
-                nowPlaying = """{"compact":{"buttons":[{"action":"PREVIOUS"},{"action":"NEXT"},{"action":"WARP"}]}}""",
+                nowPlaying = """{"compact":{"buttons":[{"action":"PREVIOUS"},{"action":"PLAY_PAUSE"},{"action":"WARP"}]}}""",
             ),
         )
 

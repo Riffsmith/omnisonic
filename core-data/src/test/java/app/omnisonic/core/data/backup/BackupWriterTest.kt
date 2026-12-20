@@ -11,6 +11,11 @@ import app.omnisonic.core.data.db.entity.SongEntity
 import app.omnisonic.core.data.history.HistoryPreferencesStore
 import app.omnisonic.core.data.history.HistoryRecordingGate
 import app.omnisonic.core.data.json.OmnisonicJson
+import app.omnisonic.core.data.style.StyleAssetSource
+import app.omnisonic.core.data.style.StyleRepository
+import app.omnisonic.core.model.style.StyleDocument
+import app.omnisonic.core.model.style.StyleWriteResult
+import app.omnisonic.core.model.style.StyleWriter
 import com.google.common.truth.Truth.assertThat
 import com.squareup.moshi.Types
 import io.mockk.every
@@ -18,6 +23,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.zip.ZipInputStream
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,21 +43,41 @@ class BackupWriterTest : DatabaseTestBase() {
     )
     private val settingsAdapter = OmnisonicJson.moshi.adapter(BackupSettingsSnapshot::class.java)
 
+    private class MapStyleAssets(private val contents: Map<String, String>) : StyleAssetSource {
+
+        override fun names(): List<String> = contents.keys.toList()
+
+        override fun read(name: String): String? = contents[name]
+    }
+
+    private val baseDocument = StyleDocument(id = "base", name = "Base")
+
+    private fun baseText(): String =
+        (StyleWriter.write(baseDocument) as StyleWriteResult.Written).text
+
+    private fun styleRepository(): StyleRepository = StyleRepository(
+        stylesDir = File(appContext.cacheDir, "style-writer-test"),
+        assets = MapStyleAssets(mapOf("base.json" to baseText())),
+        logger = app.omnisonic.core.model.log.OmnisonicLogger(
+            app.omnisonic.core.model.log.LogSink { _, _, _, _ -> },
+        ),
+    )
+
     private fun writer(
         settings: PlayAggregateSettings = PlayAggregateSettings(),
         gate: HistoryRecordingGate = HistoryRecordingGate(),
         history: HistoryPreferencesStore = HistoryPreferencesStore.inMemory(),
-    ) = BackupWriter(db, settings, gate, history)
+    ) = BackupWriter(db, settings, gate, history, styleRepository())
 
     private suspend fun writeToEntries(
         appVersion: String = "1.2.3",
-        styleProfileJson: String? = null,
+        style: BackupStylePayload? = null,
         settings: PlayAggregateSettings = PlayAggregateSettings(),
         gate: HistoryRecordingGate = HistoryRecordingGate(),
         history: HistoryPreferencesStore = HistoryPreferencesStore.inMemory(),
     ): Pair<BackupManifest, Map<String, String>> {
         val out = ByteArrayOutputStream()
-        val manifest = writer(settings, gate, history).writeBackup(out, appVersion, styleProfileJson)
+        val manifest = writer(settings, gate, history).writeBackup(out, appVersion, style)
         return manifest to unzip(out.toByteArray())
     }
 
@@ -254,17 +280,42 @@ class BackupWriterTest : DatabaseTestBase() {
     }
 
     @Test
-    fun `style profile entry is written only when provided`() = runDbTest {
+    fun `style entry is the normalized document and carries its recorded base`() = runDbTest {
         newProvider(id = 1)
-        val styleJson = """{"accent":"#123456"}"""
+        val document = StyleDocument(id = "mine", name = "Mine")
 
-        val withStyle = writeToEntries(styleProfileJson = styleJson)
+        val withStyle = writeToEntries(style = BackupStylePayload(document, baseId = "base"))
         assertThat(withStyle.first.styleEntry).isEqualTo(BackupFormat.STYLE_ENTRY)
-        assertThat(withStyle.second.getValue(BackupFormat.STYLE_ENTRY)).isEqualTo(styleJson)
+        assertThat(withStyle.first.styleBaseId).isEqualTo("base")
+        assertThat(withStyle.second.getValue(BackupFormat.STYLE_ENTRY))
+            .isEqualTo((StyleWriter.write(document) as StyleWriteResult.Written).text)
 
         val withoutStyle = writeToEntries()
         assertThat(withoutStyle.first.styleEntry).isNull()
+        assertThat(withoutStyle.first.styleBaseId).isNull()
         assertThat(withoutStyle.second).doesNotContainKey(BackupFormat.STYLE_ENTRY)
+    }
+
+    @Test
+    fun `a style base that is not a shipped built-in is refused before the sink opens`() = runDbTest {
+        newProvider(id = 1)
+        var opened = false
+        val document = StyleDocument(id = "mine", name = "Mine")
+
+        val failure = runCatching {
+            writer().writeBackup(
+                sink = BackupDocumentSink {
+                    opened = true
+                    ByteArrayOutputStream()
+                },
+                appVersionName = "1.2.3",
+                style = BackupStylePayload(document, baseId = "ghost"),
+            )
+        }.exceptionOrNull()
+
+        assertThat(failure).isInstanceOf(BackupStyleException::class.java)
+        assertThat(failure!!.message).contains("ghost")
+        assertThat(opened).isFalse()
     }
 
     @Test

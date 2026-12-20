@@ -3,8 +3,11 @@ package app.omnisonic.di
 import app.omnisonic.core.data.style.StyleProfileState
 import app.omnisonic.core.data.style.StyleProfileStore
 import app.omnisonic.core.data.style.StyleSwitchResult
+import app.omnisonic.core.model.style.StyleApp
+import app.omnisonic.style.ColorSchemeDerivation
 import app.omnisonic.style.CornerScale
 import app.omnisonic.style.DefaultStyleTokens
+import app.omnisonic.style.StyleTokenResolver
 import app.omnisonic.style.ProfileStyleTokenSource
 import app.omnisonic.style.StyleTokenSource
 import app.omnisonic.style.StyleTokens
@@ -49,6 +52,9 @@ class StyleWiringTest {
     @Inject
     lateinit var profileStore: StyleProfileStore
 
+    @Inject
+    lateinit var colorEnvironment: SystemColorEnvironment
+
     @Before
     fun setUp() {
         hiltRule.inject()
@@ -70,7 +76,22 @@ class StyleWiringTest {
         assertThat((state as StyleProfileState.Resolved).document.id).isEqualTo("builtin-default")
 
         val tokens = withTimeout(5_000) { profileSource.tokenFlow.first() }
-        assertThat(tokens).isEqualTo(DefaultStyleTokens)
+        // TODO 6a/Q11: colour now follows the host environment (`system` default),
+        // so the fresh-install baseline is every non-colour group unchanged plus the
+        // role set the environment resolves — not the static default palette.
+        val environment = colorEnvironment.current()
+        assertThat(tokens.colors).isEqualTo(
+            ColorSchemeDerivation.resolve(StyleApp(), environment),
+        )
+        // T8D-01: the now-playing progress roles travel with the active scheme,
+        // so they are compared against it rather than the static default palette.
+        assertThat(tokens.nowPlaying.compact.progress.activeColor)
+            .isEqualTo(tokens.colors.progressActive)
+        assertThat(tokens.nowPlaying.expanded.portrait.progress.trackColor)
+            .isEqualTo(tokens.colors.progressTrack)
+        assertThat(tokens.layout).isEqualTo(DefaultStyleTokens.layout)
+        assertThat(tokens.typography).isEqualTo(DefaultStyleTokens.typography)
+        assertThat(tokens.shapes).isEqualTo(DefaultStyleTokens.shapes)
     }
 
     @Test
@@ -80,8 +101,8 @@ class StyleWiringTest {
 
         val tokens = withTimeout(5_000) { profileSource.tokenFlow.first() }
 
-        assertThat(tokens.layout.gridColumnsPortrait).isEqualTo(5)
-        assertThat(tokens.layout.gridColumnsLandscape).isEqualTo(8)
+        assertThat(tokens.library.albums.portrait.columns).isEqualTo(5)
+        assertThat(tokens.library.albums.landscape.columns).isEqualTo(8)
         assertThat(tokens.shapes.cornerScale).isEqualTo(CornerScale.LARGE)
     }
 
@@ -95,12 +116,12 @@ class StyleWiringTest {
             profileSource.tokenFlow.collect { emissions.send(it) }
         }
         val first = withTimeout(5_000) { emissions.receive() }
-        assertThat(first.layout.gridColumnsPortrait).isEqualTo(4)
+        assertThat(first.library.albums.portrait.columns).isEqualTo(4)
 
         val large = profileStore.switch("builtin-large-cover")
         assertThat(large).isInstanceOf(StyleSwitchResult.Switched::class.java)
         val second = withTimeout(5_000) { emissions.receive() }
-        assertThat(second.layout.gridColumnsPortrait).isEqualTo(2)
+        assertThat(second.library.albums.portrait.columns).isEqualTo(2)
 
         delay(250)
         assertThat(emissions.tryReceive().isFailure).isTrue()

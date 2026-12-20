@@ -6,11 +6,14 @@ import androidx.compose.material3.Typography
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.omnisonic.core.model.style.StyleNowPlaying
+import app.omnisonic.core.model.style.StylePages
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
@@ -32,6 +35,8 @@ data class StyleTokens(
     val effects: EffectTokens,
     val motion: MotionTokens,
     val fonts: FontTokens,
+    val nowPlaying: ResolvedNowPlayingLayout,
+    val library: ResolvedLibraryLayout = resolveLibraryLayout(StylePages()),
 )
 
 @Immutable
@@ -79,6 +84,13 @@ data class ColorTokens(
     val nowPlayingBackground: Color,
     val selectedIndicator: Color,
     val accentOverrides: List<AccentOverride> = emptyList(),
+    /**
+     * Whether these roles are a dark scheme (TODO 6b). The resolver derives it
+     * from `app.darkMode` and the host environment; `OmnisonicTheme` uses it to
+     * pick the light or dark Material builder, so light values are never fed
+     * through `darkColorScheme`. It is metadata only — it paints nothing.
+     */
+    val isDark: Boolean = true,
 )
 
 enum class AccentTargetType { ALBUM, ARTIST }
@@ -100,13 +112,38 @@ data class TypeToken(
     val lineHeight: TextUnit,
     val weight: FontWeight,
     val letterSpacing: TextUnit = 0.sp,
+    val fontFamily: FontFamily? = null,
 ) {
-    fun toTextStyle(): TextStyle = TextStyle(
+    fun toTextStyle(fontFamily: FontFamily? = this.fontFamily): TextStyle = TextStyle(
         fontSize = size,
         lineHeight = lineHeight,
         fontWeight = weight,
         letterSpacing = letterSpacing,
+        fontFamily = fontFamily,
     )
+}
+
+/**
+ * The D-87 fixed platform font catalog, in its recorded display order. A `null`
+ * [ref] is the model's "platform default" value (`docs/omnisonic/style/style-schema.md`,
+ * `FontFamilies`); every other ref names a platform generic family, never a
+ * downloadable file. Resolution is total: an unknown imported ref becomes
+ * [SYSTEM_DEFAULT] deterministically rather than throwing or inventing a face
+ * (F-10, D-87).
+ */
+enum class StyleFontFamily(val ref: String?, val family: FontFamily?) {
+    SYSTEM_DEFAULT(null, null),
+    SANS_SERIF("sans-serif", FontFamily.SansSerif),
+    SERIF("serif", FontFamily.Serif),
+    MONOSPACE("monospace", FontFamily.Monospace);
+
+    companion object {
+
+        fun fromRef(ref: String?): StyleFontFamily =
+            entries.firstOrNull { it.ref == ref } ?: SYSTEM_DEFAULT
+
+        fun familyFor(ref: String?): FontFamily? = fromRef(ref).family
+    }
 }
 
 @Immutable
@@ -128,6 +165,36 @@ data class TypographyTokens(
     val labelSmall: TypeToken,
     val caption: TypeToken,
 ) {
+    /**
+     * The deterministic role partition from D-87: title → `display*`,
+     * `headline*`, `title*`; body → `body*`, `caption`; nav → `label*`. The
+     * resolved [FontTokens] travel with the tokens so direct slot use (for
+     * example `caption`) renders the chosen family too.
+     */
+    fun withFamilies(fonts: FontTokens): TypographyTokens {
+        val title = StyleFontFamily.familyFor(fonts.fontFamilies.title)
+        val body = StyleFontFamily.familyFor(fonts.fontFamilies.body)
+        val nav = StyleFontFamily.familyFor(fonts.fontFamilies.nav)
+        return copy(
+            displayLarge = displayLarge.copy(fontFamily = title),
+            displayMedium = displayMedium.copy(fontFamily = title),
+            displaySmall = displaySmall.copy(fontFamily = title),
+            headlineLarge = headlineLarge.copy(fontFamily = title),
+            headlineMedium = headlineMedium.copy(fontFamily = title),
+            headlineSmall = headlineSmall.copy(fontFamily = title),
+            titleLarge = titleLarge.copy(fontFamily = title),
+            titleMedium = titleMedium.copy(fontFamily = title),
+            titleSmall = titleSmall.copy(fontFamily = title),
+            bodyLarge = bodyLarge.copy(fontFamily = body),
+            bodyMedium = bodyMedium.copy(fontFamily = body),
+            bodySmall = bodySmall.copy(fontFamily = body),
+            labelLarge = labelLarge.copy(fontFamily = nav),
+            labelMedium = labelMedium.copy(fontFamily = nav),
+            labelSmall = labelSmall.copy(fontFamily = nav),
+            caption = caption.copy(fontFamily = body),
+        )
+    }
+
     fun toTypography(): Typography = Typography(
         displayLarge = displayLarge.toTextStyle(),
         displayMedium = displayMedium.toTextStyle(),
@@ -145,6 +212,9 @@ data class TypographyTokens(
         labelMedium = labelMedium.toTextStyle(),
         labelSmall = labelSmall.toTextStyle(),
     )
+
+    /** Applies [fonts]' role partition, so the theme follows the edited style. */
+    fun toTypography(fonts: FontTokens): Typography = withFamilies(fonts).toTypography()
 }
 
 @Immutable
@@ -208,9 +278,6 @@ data class LayoutTokens(
     val landscapeTabBarStyle: TabBarStyle = TabBarStyle.VISIBLE,
     val bottomBarHeight: Dp = 64.dp,
     val railWidth: Dp = 80.dp,
-    val gridColumnsPortrait: Int = 3,
-    val gridColumnsLandscape: Int = 5,
-    val gridSpacing: Dp = 8.dp,
     val pagePadding: Dp = 16.dp,
     val listRowMinHeight: Dp = 64.dp,
     val nowPlayingBarHeight: Dp = 64.dp,
@@ -235,9 +302,6 @@ data class LayoutTokens(
 
     fun tabBarStyleFor(isLandscape: Boolean): TabBarStyle =
         if (isLandscape) landscapeTabBarStyle else portraitTabBarStyle
-
-    fun gridColumnsFor(isLandscape: Boolean): Int =
-        if (isLandscape) gridColumnsLandscape else gridColumnsPortrait
 }
 
 @Immutable
@@ -398,69 +462,84 @@ data class FontFamilies(
 @Immutable
 data class CustomFontFace(val id: String, val uri: String)
 
+private val DefaultColorTokens: ColorTokens = ColorTokens(
+    primary = Color(0xFF7CC4FF),
+    onPrimary = Color(0xFF00344F),
+    primaryContainer = Color(0xFF004C6E),
+    onPrimaryContainer = Color(0xFFC9E6FF),
+    secondary = Color(0xFFB9C8DA),
+    onSecondary = Color(0xFF233240),
+    secondaryContainer = Color(0xFF394857),
+    onSecondaryContainer = Color(0xFFD5E4F6),
+    tertiary = Color(0xFFD4BEEF),
+    onTertiary = Color(0xFF3A2A52),
+    tertiaryContainer = Color(0xFF513F6A),
+    onTertiaryContainer = Color(0xFFF0DAFF),
+    background = Color(0xFF101014),
+    onBackground = Color(0xFFE5E2E9),
+    surface = Color(0xFF17171D),
+    onSurface = Color(0xFFE5E2E9),
+    surfaceVariant = Color(0xFF24242C),
+    onSurfaceVariant = Color(0xFFC1C7CE),
+    surfaceTint = Color(0xFF7CC4FF),
+    inverseSurface = Color(0xFFE5E2E9),
+    inverseOnSurface = Color(0xFF303036),
+    inversePrimary = Color(0xFF00639B),
+    surfaceDim = Color(0xFF101014),
+    surfaceBright = Color(0xFF36363D),
+    surfaceContainerLowest = Color(0xFF0B0B0F),
+    surfaceContainerLow = Color(0xFF14141A),
+    surfaceContainer = Color(0xFF1B1B22),
+    surfaceContainerHigh = Color(0xFF25252C),
+    surfaceContainerHighest = Color(0xFF303038),
+    outline = Color(0xFF8B9198),
+    outlineVariant = Color(0xFF41474D),
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF93000A),
+    onErrorContainer = Color(0xFFFFDAD6),
+    scrim = Color(0xFF000000),
+    coverPlaceholder = Color(0xFF2A2A33),
+    onCoverPlaceholder = Color(0xFF9AA0A8),
+    progressTrack = Color(0xFF3A3A44),
+    progressActive = Color(0xFF7CC4FF),
+    nowPlayingBackground = Color(0xFF14141A),
+    selectedIndicator = Color(0xFF7CC4FF),
+)
+
+private val DefaultTypographyTokens: TypographyTokens = TypographyTokens(
+    displayLarge = TypeToken(size = 32.sp, lineHeight = 40.sp, weight = FontWeight.Bold),
+    displayMedium = TypeToken(size = 28.sp, lineHeight = 36.sp, weight = FontWeight.Bold),
+    displaySmall = TypeToken(size = 24.sp, lineHeight = 32.sp, weight = FontWeight.Bold),
+    headlineLarge = TypeToken(size = 24.sp, lineHeight = 32.sp, weight = FontWeight.SemiBold),
+    headlineMedium = TypeToken(size = 22.sp, lineHeight = 28.sp, weight = FontWeight.SemiBold),
+    headlineSmall = TypeToken(size = 20.sp, lineHeight = 26.sp, weight = FontWeight.SemiBold),
+    titleLarge = TypeToken(size = 18.sp, lineHeight = 24.sp, weight = FontWeight.Medium),
+    titleMedium = TypeToken(size = 16.sp, lineHeight = 22.sp, weight = FontWeight.Medium),
+    titleSmall = TypeToken(size = 14.sp, lineHeight = 20.sp, weight = FontWeight.Medium),
+    bodyLarge = TypeToken(size = 16.sp, lineHeight = 24.sp, weight = FontWeight.Normal),
+    bodyMedium = TypeToken(size = 14.sp, lineHeight = 20.sp, weight = FontWeight.Normal),
+    bodySmall = TypeToken(size = 12.sp, lineHeight = 16.sp, weight = FontWeight.Normal),
+    labelLarge = TypeToken(size = 14.sp, lineHeight = 20.sp, weight = FontWeight.Medium),
+    labelMedium = TypeToken(size = 12.sp, lineHeight = 16.sp, weight = FontWeight.Medium),
+    labelSmall = TypeToken(size = 11.sp, lineHeight = 16.sp, weight = FontWeight.Medium),
+    caption = TypeToken(size = 11.sp, lineHeight = 14.sp, weight = FontWeight.Normal),
+)
+
+/**
+ * Progress/slider presentation (TODO 8d) derived from the existing colour,
+ * typography and spacing roles, so no progress colour key exists and the seek
+ * row reads tokens only (`docs/omnisonic/style/style-nowplaying.md` §4).
+ */
+val DefaultProgressTokens: ProgressTokens = ProgressTokens(
+    trackColor = DefaultColorTokens.progressTrack,
+    activeColor = DefaultColorTokens.progressActive,
+    labelStyle = DefaultTypographyTokens.caption,
+)
+
 val DefaultStyleTokens: StyleTokens = StyleTokens(
-    colors = ColorTokens(
-        primary = Color(0xFF7CC4FF),
-        onPrimary = Color(0xFF00344F),
-        primaryContainer = Color(0xFF004C6E),
-        onPrimaryContainer = Color(0xFFC9E6FF),
-        secondary = Color(0xFFB9C8DA),
-        onSecondary = Color(0xFF233240),
-        secondaryContainer = Color(0xFF394857),
-        onSecondaryContainer = Color(0xFFD5E4F6),
-        tertiary = Color(0xFFD4BEEF),
-        onTertiary = Color(0xFF3A2A52),
-        tertiaryContainer = Color(0xFF513F6A),
-        onTertiaryContainer = Color(0xFFF0DAFF),
-        background = Color(0xFF101014),
-        onBackground = Color(0xFFE5E2E9),
-        surface = Color(0xFF17171D),
-        onSurface = Color(0xFFE5E2E9),
-        surfaceVariant = Color(0xFF24242C),
-        onSurfaceVariant = Color(0xFFC1C7CE),
-        surfaceTint = Color(0xFF7CC4FF),
-        inverseSurface = Color(0xFFE5E2E9),
-        inverseOnSurface = Color(0xFF303036),
-        inversePrimary = Color(0xFF00639B),
-        surfaceDim = Color(0xFF101014),
-        surfaceBright = Color(0xFF36363D),
-        surfaceContainerLowest = Color(0xFF0B0B0F),
-        surfaceContainerLow = Color(0xFF14141A),
-        surfaceContainer = Color(0xFF1B1B22),
-        surfaceContainerHigh = Color(0xFF25252C),
-        surfaceContainerHighest = Color(0xFF303038),
-        outline = Color(0xFF8B9198),
-        outlineVariant = Color(0xFF41474D),
-        error = Color(0xFFFFB4AB),
-        onError = Color(0xFF690005),
-        errorContainer = Color(0xFF93000A),
-        onErrorContainer = Color(0xFFFFDAD6),
-        scrim = Color(0xFF000000),
-        coverPlaceholder = Color(0xFF2A2A33),
-        onCoverPlaceholder = Color(0xFF9AA0A8),
-        progressTrack = Color(0xFF3A3A44),
-        progressActive = Color(0xFF7CC4FF),
-        nowPlayingBackground = Color(0xFF14141A),
-        selectedIndicator = Color(0xFF7CC4FF),
-    ),
-    typography = TypographyTokens(
-        displayLarge = TypeToken(size = 32.sp, lineHeight = 40.sp, weight = FontWeight.Bold),
-        displayMedium = TypeToken(size = 28.sp, lineHeight = 36.sp, weight = FontWeight.Bold),
-        displaySmall = TypeToken(size = 24.sp, lineHeight = 32.sp, weight = FontWeight.Bold),
-        headlineLarge = TypeToken(size = 24.sp, lineHeight = 32.sp, weight = FontWeight.SemiBold),
-        headlineMedium = TypeToken(size = 22.sp, lineHeight = 28.sp, weight = FontWeight.SemiBold),
-        headlineSmall = TypeToken(size = 20.sp, lineHeight = 26.sp, weight = FontWeight.SemiBold),
-        titleLarge = TypeToken(size = 18.sp, lineHeight = 24.sp, weight = FontWeight.Medium),
-        titleMedium = TypeToken(size = 16.sp, lineHeight = 22.sp, weight = FontWeight.Medium),
-        titleSmall = TypeToken(size = 14.sp, lineHeight = 20.sp, weight = FontWeight.Medium),
-        bodyLarge = TypeToken(size = 16.sp, lineHeight = 24.sp, weight = FontWeight.Normal),
-        bodyMedium = TypeToken(size = 14.sp, lineHeight = 20.sp, weight = FontWeight.Normal),
-        bodySmall = TypeToken(size = 12.sp, lineHeight = 16.sp, weight = FontWeight.Normal),
-        labelLarge = TypeToken(size = 14.sp, lineHeight = 20.sp, weight = FontWeight.Medium),
-        labelMedium = TypeToken(size = 12.sp, lineHeight = 16.sp, weight = FontWeight.Medium),
-        labelSmall = TypeToken(size = 11.sp, lineHeight = 16.sp, weight = FontWeight.Medium),
-        caption = TypeToken(size = 11.sp, lineHeight = 14.sp, weight = FontWeight.Normal),
-    ),
+    colors = DefaultColorTokens,
+    typography = DefaultTypographyTokens,
     spacing = SpacingTokens(),
     shapes = ShapeTokens(),
     layout = LayoutTokens(),
@@ -469,6 +548,7 @@ val DefaultStyleTokens: StyleTokens = StyleTokens(
     effects = EffectTokens(),
     motion = MotionTokens(),
     fonts = FontTokens(),
+    nowPlaying = resolveNowPlayingLayout(StyleNowPlaying(), progressTokens = DefaultProgressTokens),
 )
 
 /** Phase 9 swaps the implementation; Phase 5 has exactly one hard-coded default. */

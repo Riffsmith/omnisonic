@@ -147,17 +147,21 @@ class StyleConverterTest {
     }
 
     @Test
-    fun `now-playing sample maps compact text and buttons`() {
-        val document = converted(StyleConverter.convert(fixture("now-playing.json"))).document
+    fun `now-playing sample maps compact text and drops favorite with a path warning`() {
+        val result = StyleConverter.convert(fixture("now-playing.json"))
+        val document = converted(result).document
 
         assertThat(document.nowPlaying.compact.text.title.template).isEqualTo("%title%")
         assertThat(document.nowPlaying.compact.text.subtitle.template).isEqualTo("%artist%")
         assertThat(document.nowPlaying.compact.buttons.map { it.action })
-            .containsExactly(PlayerAction.FAVORITE, PlayerAction.PLAY_PAUSE)
-            .inOrder()
+            .containsExactly(PlayerAction.PLAY_PAUSE)
         assertThat(document.nowPlaying.expanded.portrait.buttons.map { it.action })
             .containsExactly(PlayerAction.PREVIOUS, PlayerAction.PLAY_PAUSE, PlayerAction.NEXT)
             .inOrder()
+        val favoritePath = "style.i.now.playing.page.configuration.compactConfiguration.buttons[0]"
+        assertThat(warningPaths(result)).contains(favoritePath)
+        assertThat(warnings(result).first { it.path == favoritePath }.detail)
+            .contains("not supported")
         assertThat(document.app).isEqualTo(StyleApp())
         assertThat(document.home).isEqualTo(StyleHome())
         assertThat(document.pages).isEqualTo(StylePages())
@@ -203,14 +207,14 @@ class StyleConverterTest {
     @Test
     fun `an unknown control action ordinal warns instead of mapping`() {
         val config = """
-            {"compactConfiguration":{},"portraitConfiguration":{"controlButton1":{"action":13,"style":0,"size":0},"controlButton2":{"action":3,"style":0,"size":0}},"landscapeConfiguration":{}}
+            {"compactConfiguration":{},"portraitConfiguration":{"controlButton1":{"action":13,"style":0,"size":0},"controlButton2":{"action":1,"style":0,"size":0}},"landscapeConfiguration":{}}
         """.trimIndent()
 
         val result = StyleConverter.convert(nowPlayingContainer(config))
         val document = converted(result).document
 
         assertThat(document.nowPlaying.expanded.portrait.buttons)
-            .containsExactly(StyleControlButton(PlayerAction.PREVIOUS))
+            .containsExactly(StyleControlButton(PlayerAction.PLAY_PAUSE))
         assertThat(warningPaths(result)).contains(
             "style.i.now.playing.page.configuration.portraitConfiguration.controlButton1.action",
         )
@@ -449,19 +453,17 @@ class StyleConverterTest {
     }
 
     @Test
-    fun `an all-empty control-button family converts to no buttons`() {
+    fun `an all-empty control-button family is rejected because no PLAY_PAUSE slot remains (D-90)`() {
         val config = """
             {"compactConfiguration":{},"portraitConfiguration":{"controlButton1":{"action":0,"style":0,"size":0},"controlButton2":{"action":0,"style":0,"size":0}},"landscapeConfiguration":{}}
         """.trimIndent()
 
         val result = StyleConverter.convert(nowPlayingContainer(config))
-        val document = converted(result).document
-        val written = StyleWriter.write(document) as StyleWriteResult.Written
 
-        assertThat(document.nowPlaying.expanded.portrait.buttons).isEmpty()
-        assertThat(document.nowPlaying.expanded.landscape.buttons)
-            .isEqualTo(StyleExpandedPlayer.DEFAULT_BUTTONS)
-        assertThat(StyleDecoder.decode(written.text)).isInstanceOf(StyleDecodeResult.Decoded::class.java)
+        assertThat(result).isInstanceOf(StyleConversionResult.Rejected::class.java)
+        assertThat(rejected(result).firstMessage).isEqualTo(
+            "nowPlaying.expanded.portrait.buttons: requires a PLAY_PAUSE slot in the visible CONTROLS block (D-90)",
+        )
     }
 
     @Test
@@ -670,6 +672,7 @@ class StyleConverterTest {
                 "style.i.now.playing.page.configuration.compactConfiguration.subtitle.icon3ProtectionTransparency",
                 "style.i.now.playing.page.configuration.compactConfiguration.subtitle.icon3Size",
                 "style.i.now.playing.page.configuration.compactConfiguration.buttonsColor",
+                "style.i.now.playing.page.configuration.compactConfiguration.buttons[0]",
                 "style.i.now.playing.page.configuration.compactConfiguration.backSkipAmount",
                 "style.i.now.playing.page.configuration.compactConfiguration.forwardSkipAmount",
                 "style.i.now.playing.page.configuration.portraitConfiguration.ignoreStatusBar",
@@ -1404,6 +1407,7 @@ class StyleConverterTest {
                 "style.i.now.playing.page.configuration.compactConfiguration.subtitle.icon3ProtectionTransparency",
                 "style.i.now.playing.page.configuration.compactConfiguration.subtitle.icon3Size",
                 "style.i.now.playing.page.configuration.compactConfiguration.buttonsColor",
+                "style.i.now.playing.page.configuration.compactConfiguration.buttons[0]",
                 "style.i.now.playing.page.configuration.compactConfiguration.backSkipAmount",
                 "style.i.now.playing.page.configuration.compactConfiguration.forwardSkipAmount",
                 "style.i.now.playing.page.configuration.portraitConfiguration.ignoreStatusBar",
@@ -2089,6 +2093,7 @@ class StyleConverterTest {
                 "style.i.now.playing.page.configuration.compactConfiguration.subtitle.icon3Position",
                 "style.i.now.playing.page.configuration.compactConfiguration.subtitle.icon3Protection",
                 "style.i.now.playing.page.configuration.compactConfiguration.buttonsColor",
+                "style.i.now.playing.page.configuration.compactConfiguration.buttons[0]",
                 "style.i.now.playing.page.configuration.portraitConfiguration.ignoreStatusBar",
                 "style.i.now.playing.page.configuration.portraitConfiguration.invertTopAndBottomBars",
                 "style.i.now.playing.page.configuration.portraitConfiguration.adaptivePrimaryColor",

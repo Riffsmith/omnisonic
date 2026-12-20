@@ -13,8 +13,11 @@ import app.omnisonic.feature.library.nowplaying.NowPlayingEntry
 import app.omnisonic.feature.library.ui.MiniPlayerBar
 import app.omnisonic.style.OmnisonicTheme
 import app.omnisonic.style.ObservableStyleTokenSource
+import app.omnisonic.style.StyleTokens
 import app.omnisonic.style.rememberSwipeZoneRegistry
 import com.github.takahirom.roborazzi.captureRoboImage
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -39,7 +42,7 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @HiltAndroidTest
-@Config(application = HiltTestApplication::class, sdk = [34], qualifiers = "w411dp-h891dp-420dpi")
+@Config(application = HiltTestApplication::class, sdk = [34], qualifiers = "w411dp-h891dp-night-420dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class MiniPlayerGoldenTest {
 
@@ -57,9 +60,18 @@ class MiniPlayerGoldenTest {
         hiltRule.inject()
     }
 
+    /**
+     * The profile load is asynchronous, so `collectAsState(initial = tokens())`
+     * can capture the dark fallback on one run and the resolved profile on the
+     * next. Await the first resolved emission so the golden is deterministic and
+     * shows the resolved theme, not whichever frame won the race.
+     */
+    private fun resolvedTokens(): StyleTokens = runBlocking { styleTokenSource.tokenFlow.first() }
+
     private fun setBar(state: MiniPlayerUiState) {
+        val tokens = resolvedTokens()
         composeRule.setContent {
-            OmnisonicTheme(source = styleTokenSource) {
+            OmnisonicTheme(tokens = tokens) {
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     MiniPlayerBar(
                         state = state,

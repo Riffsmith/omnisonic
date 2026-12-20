@@ -92,7 +92,11 @@ class StyleDecoderTest {
               },
               "nowPlaying": {
                 "compact": {
-                  "blocks": [{"kind": "ARTWORK"}, {"kind": "CONTROLS", "visible": false}],
+                  "blocks": [
+                    {"kind": "ARTWORK"},
+                    {"kind": "CONTROLS"},
+                    {"kind": "TITLE", "visible": false}
+                  ],
                   "buttons": [
                     {"action": "PREVIOUS"},
                     {"action": "PLAY_PAUSE", "style": "FILLED", "size": "LARGE"}
@@ -101,11 +105,14 @@ class StyleDecoderTest {
                     "title": {"template": "%title%", "alignment": "CENTER", "maxLines": 2},
                     "subtitle": {"template": "%artist%", "alignment": "END"}
                   },
-                  "progress": {"appearance": "HAIRLINE", "heightDp": 1, "showRemainingTime": true}
+                  "progress": {"appearance": "HAIRLINE", "heightDp": 1, "showRemainingTime": false}
                 },
                 "expanded": {
-                  "portrait": {"blocks": [{"kind": "ARTWORK"}]},
-                  "landscape": {"blocks": [{"kind": "QUEUE"}]}
+                  "portrait": {
+                    "blocks": [{"kind": "ARTWORK"}, {"kind": "CONTROLS"}],
+                    "topBar": {"text": {"title": {"template": "%album%", "alignment": "CENTER", "maxLines": 2}, "subtitle": {"alignment": "END"}}}
+                  },
+                  "landscape": {"blocks": [{"kind": "QUEUE"}, {"kind": "CONTROLS"}]}
                 },
                 "background": {
                   "extent": "FULL_SCREEN",
@@ -166,7 +173,8 @@ class StyleDecoderTest {
                 compact = StyleCompactPlayer(
                     blocks = listOf(
                         NowPlayingBlock(NowPlayingBlockKind.ARTWORK),
-                        NowPlayingBlock(NowPlayingBlockKind.CONTROLS, visible = false),
+                        NowPlayingBlock(NowPlayingBlockKind.CONTROLS),
+                        NowPlayingBlock(NowPlayingBlockKind.TITLE, visible = false),
                     ),
                     buttons = listOf(
                         StyleControlButton(PlayerAction.PREVIOUS),
@@ -187,12 +195,35 @@ class StyleDecoderTest {
                     progress = StyleProgress(
                         appearance = ProgressAppearance.HAIRLINE,
                         heightDp = 1f,
-                        showRemainingTime = true,
+                        showRemainingTime = false,
                     ),
                 ),
                 expanded = OrientationPair(
-                    portrait = StyleExpandedPlayer(blocks = listOf(NowPlayingBlock(NowPlayingBlockKind.ARTWORK))),
-                    landscape = StyleExpandedPlayer(blocks = listOf(NowPlayingBlock(NowPlayingBlockKind.QUEUE))),
+                    portrait = StyleExpandedPlayer(
+                        blocks = listOf(
+                            NowPlayingBlock(NowPlayingBlockKind.ARTWORK),
+                            NowPlayingBlock(NowPlayingBlockKind.CONTROLS),
+                        ),
+                        topBar = StyleTopBar(
+                            text = StyleTextBlocks(
+                                title = StyleTextBlock(
+                                    template = "%album%",
+                                    alignment = TextAlignment.CENTER,
+                                    maxLines = 2,
+                                ),
+                                subtitle = StyleTextBlock(
+                                    template = "%artist%",
+                                    alignment = TextAlignment.END,
+                                ),
+                            ),
+                        ),
+                    ),
+                    landscape = StyleExpandedPlayer(
+                        blocks = listOf(
+                            NowPlayingBlock(NowPlayingBlockKind.QUEUE),
+                            NowPlayingBlock(NowPlayingBlockKind.CONTROLS),
+                        ),
+                    ),
                 ),
                 background = StyleBackdrop(
                     extent = BackdropExtent.FULL_SCREEN,

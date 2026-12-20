@@ -75,6 +75,10 @@ class ShellNavHostTest {
         )
         val providerSetupViewModel = testProviderSetupViewModel()
         val stepViewModel = testLibrarySyncStepViewModel()
+        // One stable editor graph: the provider is called from composition, and
+        // rebuilding a graph per call would feed its async state back into a
+        // recomposition loop.
+        val editor = testStyleEditorViewModel("navhost")
         composeRule.setContent {
             OmnisonicTheme {
                 ShellNavHost(
@@ -90,7 +94,7 @@ class ShellNavHostTest {
                     queueViewModelProvider = { testQueueViewModel() },
                     historyViewModelProvider = { testHistoryViewModel() },
                     downloadsViewModelProvider = { testDownloadsViewModel() },
-                    styleEditorViewModelProvider = { testStyleEditorViewModel("navhost").first },
+                    styleEditorViewModelProvider = { editor.first },
                     modifier = Modifier,
                 )
             }

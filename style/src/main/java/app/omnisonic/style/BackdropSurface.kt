@@ -6,126 +6,117 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 
 /**
- * Paints a [BackdropStack] behind its content (D-13). Renderers consume
- * exactly [BackdropStack.effectiveLayers] so the API/tier drop-below-floor
- * rules live in the tokens, never at the call site.
+ * Paints a [BackdropStack] behind its content (D-13, D-101). Renderers consume
+ * exactly [BackdropStack.effectiveLayers] through [renderPlan], so the API/tier
+ * drop rules live in the tokens and every layer the plan keeps has a paint
+ * path: solid, gradient, album art (bitmap, extracted colour or documented
+ * placeholder), blur over the paints before it, grain, vignette and gradient
+ * mesh. Layers the device or tier cannot run are reported by
+ * [BackdropRenderPlan.unsupported].
  *
- * Phase 5 draws the base layers — solid, gradient and album-art tint; the
- * AGSL effect layers (blur, grain, vignette, gradient mesh) are accepted by
- * the token model but not painted by this renderer yet (the Phase 9 effects
- * renderer owns them). The default "Subtle" stack is base-only, so the
- * default look is fully represented. [artColor] is the optional extracted
- * cover colour; without it gradient `artTint` falls back to the role colours.
+ * [artColor] is the extracted cover colour; [artBitmap] is the cover sample the
+ * art layer draws; [artLuminanceBound] is the brightest luminance in that sample
+ * (T8E1-004), which the shield uses instead of the dominant tint so a bright
+ * region behind text cannot be measured away. Supplying neither colour nor
+ * bitmap keeps the documented placeholder treatment so the art layer is never
+ * an empty container. The legibility scrim is applied only to art-bearing
+ * stacks, which keeps an art-free default stack unchanged.
  */
 @Composable
 fun BackdropSurface(
     modifier: Modifier = Modifier,
     stack: BackdropStack = OmnisonicTheme.tokens.effects.backdropStack,
     artColor: Color? = null,
+    artBitmap: ImageBitmap? = null,
+    artLuminanceBound: Float? = null,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
     val tokens = OmnisonicTheme.tokens
-    val effectsQuality = tokens.effects.effectsQuality
+    val effects = tokens.effects
     val apiLevel = Build.VERSION.SDK_INT
-    val layers = remember(stack, effectsQuality, apiLevel) {
-        stack.effectiveLayers(effectsQuality, apiLevel)
+    // T8E1-006: the plan reads `tokens.colors`, so a colour-role change must
+    // recompute the scrim even when stack/effects/art are equal.
+    val plan = remember(stack, effects, tokens.colors, apiLevel, artColor, artBitmap, artLuminanceBound) {
+        stack.renderPlan(
+            colors = tokens.colors,
+            effects = effects,
+            apiLevel = apiLevel,
+            artColor = artColor,
+            hasArtBitmap = artBitmap != null,
+            artLuminanceBound = artLuminanceBound,
+        )
     }
+    val composition = remember(plan.paints) { plan.paints.backdropComposition() }
     Box(modifier) {
-        layers.forEach { layer -> BackdropLayerPaint(layer, tokens.colors, artColor) }
+        Box(
+            Modifier
+                .matchParentSize()
+                .drawBehind { drawBackdropBase(plan, tokens.colors) },
+        )
+        BackdropNodes(composition, tokens.colors, artColor, artBitmap)
+        Box(
+            Modifier
+                .matchParentSize()
+                .drawBehind { drawBackdropScrim(plan, tokens.colors) },
+        )
         content()
     }
 }
 
+/**
+ * Emits the composition tree in order (T8E1-002/003). A blur node keeps the
+ * sharp accumulated prefix and composites a blurred copy of the *same* prefix
+ * over it at the layer's alpha, so alpha 0 leaves the sharp backdrop unchanged
+ * and alpha 1 is the fully blurred result. The second blur's prefix therefore
+ * contains the first blur node, not only the segment after it.
+ */
 @Composable
-private fun BoxScope.BackdropLayerPaint(
-    layer: BackdropLayer,
+private fun BoxScope.BackdropNodes(
+    nodes: List<BackdropNode>,
     colors: ColorTokens,
     artColor: Color?,
+    artBitmap: ImageBitmap?,
 ) {
-    when (layer) {
-        is SolidBackdropLayer -> Box(
-            Modifier
-                .matchParentSize()
-                .drawBehind { drawRect(layer.paintColor(colors), blendMode = layer.blend.toBlendMode()) },
-        )
-
-        is GradientBackdropLayer -> Box(
-            Modifier
-                .matchParentSize()
-                .drawBehind {
-                    drawRect(
-                        brush = layer.brush(colors, artColor, size.height, size.width),
-                        blendMode = layer.blend.toBlendMode(),
-                    )
-                },
-        )
-
-        is AlbumArtBackdropLayer -> {
-            val tint = artColor ?: return
-            Box(
+    nodes.forEach { node ->
+        when (node) {
+            is BackdropPaintNode -> Box(
                 Modifier
                     .matchParentSize()
-                    .drawBehind {
-                        val radius = maxOf(size.width, size.height) * layer.scale
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(tint.copy(alpha = layer.alpha), tint.copy(alpha = 0f)),
-                                center = Offset(size.width / 2f, size.height / 2f),
-                                radius = radius,
-                            ),
-                            blendMode = layer.blend.toBlendMode(),
-                        )
-                    },
+                    .drawBehind { drawBackdropPaint(node.paint, colors, artColor, artBitmap) },
             )
+
+            is BackdropBlurNode -> node.passes().forEach { pass ->
+                val blur = pass.blur
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .graphicsLayer { alpha = pass.alpha }
+                        .then(
+                            if (blur == null) {
+                                Modifier
+                            } else {
+                                Modifier.blur(
+                                    blur.radiusDp,
+                                    edgeTreatment = if (blur.scope.samplesBeyondBounds) {
+                                        BlurredEdgeTreatment.Unbounded
+                                    } else {
+                                        BlurredEdgeTreatment.Rectangle
+                                    },
+                                )
+                            },
+                        ),
+                ) {
+                    BackdropNodes(pass.children, colors, artColor, artBitmap)
+                }
+            }
         }
-
-        // Blur/grain/vignette/gradient mesh: token-valid, painted by the
-        // Phase 9 effects renderer. Dropping them keeps legibility on the
-        // base layers, which every stack carries.
-        else -> Unit
     }
-}
-
-private fun SolidBackdropLayer.paintColor(colors: ColorTokens): Color {
-    val base = colorRole.resolve(colors)
-    return base.copy(alpha = base.alpha * alpha)
-}
-
-private fun GradientBackdropLayer.brush(
-    colors: ColorTokens,
-    artColor: Color?,
-    height: Float,
-    width: Float,
-): Brush {
-    val start = startColorRole.resolve(colors).tinted(artColor, artTint)
-    val end = endColorRole.resolve(colors).tinted(artColor, artTint)
-    val stops = listOf(start.copy(alpha = alpha), end.copy(alpha = alpha))
-    return when (anchor) {
-        BackdropGradientAnchor.TOP -> Brush.verticalGradient(stops, startY = 0f, endY = height)
-        BackdropGradientAnchor.BOTTOM -> Brush.verticalGradient(stops.reversed(), startY = 0f, endY = height)
-        BackdropGradientAnchor.TOP_AND_BOTTOM ->
-            Brush.verticalGradient(listOf(stops[0], stops[1], stops[0]), startY = 0f, endY = height)
-        BackdropGradientAnchor.START -> Brush.horizontalGradient(stops, startX = 0f, endX = width)
-        BackdropGradientAnchor.END -> Brush.horizontalGradient(stops.reversed(), startX = 0f, endX = width)
-        BackdropGradientAnchor.START_AND_END ->
-            Brush.horizontalGradient(listOf(stops[0], stops[1], stops[0]), startX = 0f, endX = width)
-    }
-}
-
-private fun Color.tinted(artColor: Color?, strength: Float): Color =
-    if (artColor == null || strength <= 0f) this else lerp(this, artColor, strength.coerceIn(0f, 1f))
-
-private fun BackdropBlend.toBlendMode(): BlendMode = when (this) {
-    BackdropBlend.NORMAL -> BlendMode.SrcOver
-    BackdropBlend.MULTIPLY -> BlendMode.Multiply
-    BackdropBlend.SCREEN -> BlendMode.Screen
-    BackdropBlend.OVERLAY -> BlendMode.Overlay
 }

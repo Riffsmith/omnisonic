@@ -12,6 +12,8 @@ import androidx.compose.ui.res.stringResource
 import app.omnisonic.BuildConfig
 import app.omnisonic.R
 import app.omnisonic.feature.library.browse.LibrarySection
+import app.omnisonic.feature.library.home.HomeViewModel
+import app.omnisonic.feature.library.ui.HomeRoute
 import app.omnisonic.feature.library.ui.LibraryHubScreen
 import app.omnisonic.feature.search.search.SearchViewModel
 import app.omnisonic.feature.search.ui.SearchRoute
@@ -52,6 +54,7 @@ internal fun MainTabsPager(
     syncManagerViewModel: LibrarySyncManagerViewModel,
     pendingSyncViewModel: PendingSyncViewModel,
     searchViewModel: SearchViewModel,
+    homeViewModel: HomeViewModel? = null,
     onOpenDownloads: () -> Unit,
     onOpenSetup: () -> Unit,
     onOpenStyleEditor: () -> Unit,
@@ -83,7 +86,15 @@ internal fun MainTabsPager(
         userScrollEnabled = swipeEnabled,
     ) { page ->
         when (val tab = tabs[page]) {
-            MainTab.HOME -> HomePlaceholder(hasProvider = hasProvider, onSetup = onOpenSetup)
+            // TODO 7a: Home renders the style's ordered, hideable sections over
+            // the 7a0 read model. The no-provider setup state stays the shell's
+            // (it owns `hasProvider`), so it is picked here, before Home composes;
+            // the ViewModel is hoisted by the host like every other tab's.
+            MainTab.HOME -> when {
+                !hasProvider -> HomePlaceholder(hasProvider = false, onSetup = onOpenSetup)
+                homeViewModel != null -> HomeRoute(viewModel = homeViewModel)
+                else -> HomePlaceholder(hasProvider = true, onSetup = onOpenSetup)
+            }
             MainTab.LIBRARY -> LibraryHubScreen(
                 onOpenSection = onOpenSection,
                 onOpenHistory = onOpenHistory,

@@ -181,6 +181,8 @@ class StyleRepository(
     private val replace: (temp: File, target: File) -> Boolean = { temp, target ->
         temp.renameTo(target)
     },
+    /** File read seam: production reads UTF-8; tests use it to observe the calling thread. */
+    private val readText: (File) -> String = { file -> file.readText(Charsets.UTF_8) },
 ) {
 
     private val changeVersion = MutableStateFlow(0L)
@@ -198,7 +200,7 @@ class StyleRepository(
         }
         if (!file.isFile) return StyleReadResult.Unreadable(id, "not a regular file: ${file.name}")
         val text = try {
-            file.readText(Charsets.UTF_8)
+            readText(file)
         } catch (failure: IOException) {
             return StyleReadResult.Unreadable(id, failure.message ?: "could not read ${file.name}")
         } catch (failure: SecurityException) {
@@ -216,6 +218,21 @@ class StyleRepository(
                     )
                 }
         }
+    }
+
+    /**
+     * Whether a user file for [id] exists, ignoring built-in assets. Mutation
+     * callers use this to state what happened to the stored file itself, which
+     * [read] cannot report once it falls back to a built-in with the same id.
+     */
+    internal fun userFileExists(id: String): Boolean = isValidId(id) && fileFor(id).exists()
+
+    /** Reads only the shipped asset, ignoring any user shadow with the same id. */
+    internal fun readBuiltIn(id: String): StyleReadResult {
+        if (!isValidId(id)) return StyleReadResult.InvalidId(id)
+        return builtIns.firstOrNull { it.document.id == id }
+            ?.let { StyleReadResult.Loaded(it.document, it.warnings, StyleOrigin.BUILT_IN) }
+            ?: StyleReadResult.NotFound(id)
     }
 
     /**

@@ -24,6 +24,7 @@ object StyleDecoder {
         if (!checkSchemaVersion(root, issues)) return StyleDecodeResult.Rejected(issues.errors)
 
         val document = decodeDocument(root, issues)
+        issues.validateNowPlayingSemantics(document.nowPlaying)
         return if (issues.hasErrors) {
             StyleDecodeResult.Rejected(issues.errors)
         } else {

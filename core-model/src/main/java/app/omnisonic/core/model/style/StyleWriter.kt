@@ -131,6 +131,7 @@ object StyleWriter {
                 nowPlaying.compact.buttons,
                 nowPlaying.compact.text,
                 nowPlaying.compact.progress,
+                nowPlaying.compact.topBar,
             )
             name("expanded").writeObject {
                 name("portrait").writePlayer(
@@ -138,12 +139,14 @@ object StyleWriter {
                     nowPlaying.expanded.portrait.buttons,
                     nowPlaying.expanded.portrait.text,
                     nowPlaying.expanded.portrait.progress,
+                    nowPlaying.expanded.portrait.topBar,
                 )
                 name("landscape").writePlayer(
                     nowPlaying.expanded.landscape.blocks,
                     nowPlaying.expanded.landscape.buttons,
                     nowPlaying.expanded.landscape.text,
                     nowPlaying.expanded.landscape.progress,
+                    nowPlaying.expanded.landscape.topBar,
                 )
             }
             name("background").writeBackdrop(nowPlaying.background)
@@ -155,6 +158,7 @@ object StyleWriter {
         buttons: List<StyleControlButton>,
         text: StyleTextBlocks,
         progress: StyleProgress,
+        topBar: StyleTopBar,
     ) {
         writeObject {
             name("blocks").writeArray {
@@ -174,15 +178,22 @@ object StyleWriter {
                     }
                 }
             }
-            name("text").writeObject {
-                name("title").writeTextBlock(text.title)
-                name("subtitle").writeTextBlock(text.subtitle)
-            }
+            name("text").writeTextBlocks(text)
             name("progress").writeObject {
                 name("appearance").value(progress.appearance.name)
                 name("heightDp").number(progress.heightDp)
                 name("showRemainingTime").value(progress.showRemainingTime)
             }
+            name("topBar").writeObject {
+                name("text").writeTextBlocks(topBar.text)
+            }
+        }
+    }
+
+    private fun JsonWriter.writeTextBlocks(blocks: StyleTextBlocks) {
+        writeObject {
+            name("title").writeTextBlock(blocks.title)
+            name("subtitle").writeTextBlock(blocks.subtitle)
         }
     }
 

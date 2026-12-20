@@ -28,6 +28,7 @@ import app.omnisonic.core.data.db.entity.ArtistEntity
 import app.omnisonic.core.data.db.entity.SongEntity
 import app.omnisonic.feature.library.R
 import app.omnisonic.feature.library.browse.BrowseUiState
+import app.omnisonic.feature.library.browse.LibrarySection
 import app.omnisonic.feature.library.detail.DetailKind
 import app.omnisonic.feature.library.detail.DetailUiState
 import app.omnisonic.feature.library.detail.DetailViewModel
@@ -185,9 +186,11 @@ private fun AlbumStrip(
     onLoadMore: () -> Unit,
 ) {
     val tokens = OmnisonicTheme.tokens
+    // The strip is an album surface, so its gap follows the resolved Albums group.
+    val geometry = libraryGeometry(LibrarySection.ALBUMS)
     LazyRow(
         contentPadding = PaddingValues(horizontal = tokens.layout.pagePadding),
-        horizontalArrangement = Arrangement.spacedBy(tokens.layout.gridSpacing),
+        horizontalArrangement = Arrangement.spacedBy(geometry.spacing),
         modifier = Modifier.fillMaxWidth(),
     ) {
         items(content.items, key = { it.id }) { album ->

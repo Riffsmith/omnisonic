@@ -11,6 +11,17 @@ const val AGSL_MIN_API = 33
 /** RenderEffect blur floor from the capability matrix (reference/docs/GESTURES.md §3). */
 const val BLUR_MIN_API = 31
 
+/**
+ * Blurs a plan retains before reporting the rest as `unsupported` (T8R-E1).
+ *
+ * Each blur emits a sharp and a blurred pass over its complete accumulated
+ * prefix, so nested blurs multiply the executed paint leaves (2^(N+1)-2). Four
+ * retained blurs keep the deepest ordinary stack at 30 leaves; a document has no
+ * other layer/blur count bound, so the plan enforces this one and reports every
+ * over-bound blur instead of dropping it silently.
+ */
+const val MAX_RETAINED_BLURS = 4
+
 /** Backdrop layers draw bottom-up; the first layer is the base every later layer sits on. */
 enum class BackdropLayerType { SOLID, GRADIENT, ALBUM_ART, BLUR, GRAIN, VIGNETTE, GRADIENT_MESH }
 
@@ -39,6 +50,19 @@ enum class BackdropScope { NOW_PLAYING, FULL_SCREEN }
 enum class BackdropGradientAnchor { TOP, BOTTOM, TOP_AND_BOTTOM, START, END, START_AND_END }
 
 enum class BackdropBlurScope { NOW_PLAYING, NAV_BAR, FULL_SCREEN }
+
+/**
+ * Whether a blur samples beyond the bounds it is given (T8E1-007).
+ *
+ * A `FULL_SCREEN` blur wants the window edge to edge, so its effect is allowed
+ * to sample outside the painted bounds; `NOW_PLAYING` is clamped to the bounds
+ * the host supplied. `NAV_BAR` would need to isolate the navigation-bar region,
+ * which a surface-local blur cannot do, so [BackdropRenderPlan] reports it as
+ * unsupported instead of painting it as `NOW_PLAYING`. The host still decides
+ * how far the surface itself extends; that part is platform/device territory.
+ */
+val BackdropBlurScope.samplesBeyondBounds: Boolean
+    get() = this == BackdropBlurScope.FULL_SCREEN
 
 @Immutable
 sealed interface BackdropLayer {
@@ -247,10 +271,35 @@ object DefaultBackdropStacks {
 }
 
 /**
+ * True when the stack consumes the current cover (T8E1-101): an album-art layer,
+ * or a gradient that tints toward the extracted art colour. Everything else —
+ * the solid, card and full-bar presets and a gradient with `artTint = 0` — paints
+ * exactly the same pixels with no artwork, so the producer must not fetch it.
+ * Pure, so the decision is tested without a renderer.
+ */
+fun BackdropStack.requiresArt(): Boolean = layers.any { layer ->
+    layer is AlbumArtBackdropLayer ||
+        (layer is GradientBackdropLayer && layer.artTint > 0f)
+}
+
+/**
  * Scrim opacity that keeps text over a backdrop readable. Luminances are
  * sRGB-relative values in 0..1; the scrim is the black scrim token, so a
- * composited backdrop reads as `backdrop * (1 - alpha)`. Darkening can never
- * rescue dark text on a dark backdrop — those pass the manual alpha through.
+ * composited backdrop reads as `backdrop * (1 - alpha)`.
+ *
+ * The shield is one-directional — a black scrim can only *lower* the backdrop
+ * luminance — so the derivation is the same for both pairings: the brightest
+ * backdrop that still passes for a text luminance `T` is
+ * `target = (T + 0.05) / minContrast - 0.05`, and the least darkening that
+ * reaches it is `1 - target / backdrop`. That also covers a text role darker
+ * than a bright art region: the shield darkens until the text is the lighter
+ * side again, which can mean a near-full scrim. The guarantee is the ratio, not
+ * the surviving artwork (T8E1-004).
+ *
+ * A negative target means no alpha reaches `minContrast` (the text role's
+ * luminance is below 0.175 at 4.5:1). Darkening to full cannot deliver the
+ * contract in that case, so the manual floor is passed through instead of
+ * blacking out the backdrop for a ratio it would still miss.
  */
 object LegibilityShield {
     const val MIN_CONTRAST_RATIO = 4.5f
@@ -266,8 +315,8 @@ object LegibilityShield {
         if (!autoShieldEnabled) return base
         val backdrop = backdropLuminance.coerceIn(0f, 1f)
         val text = textLuminance.coerceIn(0f, 1f)
-        if (text <= backdrop) return base
         val target = (text + 0.05f) / minContrast - 0.05f
+        if (target < 0f) return base
         if (backdrop <= target) return base
         return maxOf(base, 1f - target / backdrop).coerceIn(0f, 1f)
     }

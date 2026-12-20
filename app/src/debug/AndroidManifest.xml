@@ -6,6 +6,11 @@
         <activity
             android:name="androidx.activity.ComponentActivity"
             android:exported="false" />
+        <!-- Owns its Compose content so an Activity-recreation test restores the
+             editor route; debug-only test host. -->
+        <activity
+            android:name=".shell.StyleEditorHostActivity"
+            android:exported="false" />
     </application>
 
 </manifest>

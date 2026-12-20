@@ -44,6 +44,7 @@ internal class FakePlaybackController : PlaybackController {
     val moves = mutableListOf<Pair<Long, Int>>()
     val inserted = mutableListOf<Triple<PlaybackQueueEntry, Int, Int>>()
     val clearCalls = mutableListOf<Unit>()
+    val stopCalls = mutableListOf<Unit>()
 
     override suspend fun play(
         entries: List<PlaybackQueueEntry>,
@@ -60,7 +61,9 @@ internal class FakePlaybackController : PlaybackController {
 
     override fun pause() = Unit
     override fun resume() = Unit
-    override fun stop() = Unit
+    override fun stop() {
+        stopCalls += Unit
+    }
     override fun seekTo(positionMs: Long) {
         seeks += positionMs
     }
@@ -121,12 +124,17 @@ internal class FakePlaybackController : PlaybackController {
     override fun onPlayWhenReady(playWhenReady: Boolean): Boolean = false
 }
 
-internal fun entry(id: Long, title: String = "Track $id", durationMs: Long? = 200_000L) =
+internal fun entry(
+    id: Long,
+    title: String = "Track $id",
+    durationMs: Long? = 200_000L,
+    songRowId: Long? = id,
+) =
     PlaybackQueueEntry(
         providerId = 1,
         externalId = "ext-$id",
         queueItemId = id,
-        songRowId = id,
+        songRowId = songRowId,
         title = title,
         artistName = "Artist $id",
         coverImageId = "cover-$id",

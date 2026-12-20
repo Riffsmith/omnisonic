@@ -125,7 +125,10 @@ goldens). No playback-layer change.
    the 500 ms ticks with `animateFloatAsState` (default spec; tuning is
    device-gated) and freeze the animation while a drag is settling. The
    hairline is non-interactive: seek lives on the now-playing screen; an
-   interactive mini-player seek is a Phase 9 candidate.
+   interactive mini-player seek is a Phase 9 candidate. Since TODO 8d both
+   hairline renderers (this one and the expanded `HAIRLINE` appearance) publish
+   the same non-interactive `ProgressBarRangeInfo(current, 0f..1f)` contract, so
+   their spoken state cannot disagree (`style-nowplaying.md` §4.8).
 3. **Contrast**: set `contentColor = MaterialTheme.colorScheme.onSurface` on
    the bar's `Surface` — this alone fixes the black icons (defect 2) and
    future-proofs any added control. Keep `surfaces.miniPlayer` alpha 0.92;

@@ -42,6 +42,17 @@ fun styleRevisionOf(document: StyleDocument): StyleRevision? =
         is StyleWriteResult.Failed -> null
     }
 
+/**
+ * True when this failure is the ownership refusal of an [StyleMutationCoordinator.update]
+ * that required the active style (D-118 Q17): the pointer named another style
+ * or could not be read, so nothing was written. The detail is part of the
+ * typed result; a caller showing a distinct notice keys on it here instead of
+ * re-reading the pointer, which could disagree with the mutation.
+ */
+fun StyleMutationResult.Failed.isOwnershipRefusal(): Boolean =
+    detail.contains("is no longer the active style") ||
+        detail.startsWith("the active style pointer could not be read")
+
 private fun sha256Hex(text: String): String =
     MessageDigest.getInstance("SHA-256")
         .digest(text.toByteArray(Charsets.UTF_8))
@@ -102,7 +113,15 @@ sealed interface StyleMutationResult {
         val unchanged: Boolean = false,
     ) : StyleMutationResult
 
-    data class Deleted(val id: String) : StyleMutationResult
+    /**
+     * [wasActive] is the pointer's value in the deletion-time snapshot the
+     * coordinator took before removing anything (D-113), so a caller reports
+     * deletion feedback from the same ownership the mutation used.
+     */
+    data class Deleted(
+        val id: String,
+        val wasActive: Boolean = false,
+    ) : StyleMutationResult
 
     data class Switched(val id: String) : StyleMutationResult
 
@@ -125,6 +144,14 @@ sealed interface StyleMutationResult {
         val detail: String,
         val committed: StyleDocument? = null,
         val revision: StyleRevision? = null,
+        /**
+         * Delete only: the user style file is no longer present (removed by
+         * this command, or it did not exist). Independent of a repository read,
+         * which can fall back to a built-in asset with the same id.
+         */
+        val fileRemoved: Boolean = false,
+        /** Delete only: the pointer named [id] in the deletion-time snapshot. */
+        val wasActive: Boolean = false,
     ) : StyleMutationResult
 }
 
@@ -183,6 +210,11 @@ class StyleMutationCoordinator(
         if (baseDocument(derivationBaseId) == null) {
             return@withLock unavailableBase(document.id, derivationBaseId)
         }
+        // D-116 Q8: style names are unique case-insensitively across built-ins
+        // and user styles, checked inside the mutex so two racing creates
+        // cannot both claim one name.
+        nameIssue(document.name, excludeId = null)
+            ?.let { return@withLock Rejected(document.id, listOf(it)) }
         when (val written = write(document)) {
             is Write.Rejected -> Rejected(document.id, written.errors)
             is Write.Failed -> Failed(document.id, written.detail)
@@ -225,19 +257,69 @@ class StyleMutationCoordinator(
         id: String,
         expectedRevision: StyleRevision,
         transform: (StyleDocument) -> StyleDocument,
+    ): StyleMutationResult = update(id, expectedRevision, requireActive = false, transform = transform)
+
+    /**
+     * Same update with an explicit active-ownership requirement (Undo, D-118
+     * Q17). The target and its revision are resolved **first**, so a genuine
+     * external conflict keeps [StyleMutationResult.StaleStyle]'s meaning, then
+     * the pointer is snapshotted through the mutation-only read inside this
+     * same `operationMutex`: a style the pointer no longer names (or a pointer
+     * that cannot be read) is refused with [StyleMutationResult.Failed] and no
+     * write. A [ActiveIdSnapshot.Known] with a null id does not refuse — no
+     * style was switched **to**. The check is here, not in a caller's watcher,
+     * because every production pointer change also runs through this mutex, so
+     * the snapshot and the write cannot interleave with a switch.
+     */
+    suspend fun update(
+        id: String,
+        expectedRevision: StyleRevision,
+        requireActive: Boolean,
+        transform: (StyleDocument) -> StyleDocument,
     ): StyleMutationResult = operationMutex.withLock {
+        updateLocked(id, expectedRevision, requireActive, transform)
+    }
+
+    private suspend fun updateLocked(
+        id: String,
+        expectedRevision: StyleRevision,
+        requireActive: Boolean,
+        transform: (StyleDocument) -> StyleDocument,
+    ): StyleMutationResult {
         val current = when (val target = target(id, expectedRevision)) {
             is Target.User -> target
-            is Target.Refused -> return@withLock target.result
+            is Target.Refused -> return target.result
+        }
+        if (requireActive) {
+            when (val snapshot = profileStore.snapshotActiveId()) {
+                is ActiveIdSnapshot.Unreadable -> return Failed(
+                    id,
+                    "the active style pointer could not be read; nothing was restored: ${snapshot.detail}",
+                )
+
+                is ActiveIdSnapshot.Known -> if (snapshot.id != null && snapshot.id != id) {
+                    return Failed(
+                        id,
+                        "style '$id' is no longer the active style; nothing was restored",
+                    )
+                }
+            }
         }
         val next = transform(current.document)
         if (next.id != id) {
-            return@withLock Rejected(
+            return Rejected(
                 id,
                 listOf(StyleIssue("id", "an edit cannot change the style id from '$id' to '${next.id}'")),
             )
         }
-        commit(id, next, derivations.baseOf(id))
+        // D-116 Q8: a rename (any update that changes the name) is unique
+        // case-insensitively against every other style, built-ins included,
+        // checked here inside the mutex so it cannot race a create.
+        if (next.name != current.document.name) {
+            nameIssue(next.name, excludeId = id)
+                ?.let { return Rejected(id, listOf(it)) }
+        }
+        return commit(id, next, derivations.baseOf(id))
     }
 
     suspend fun rename(
@@ -324,6 +406,16 @@ class StyleMutationCoordinator(
             -> null
         }
 
+    /**
+     * The raw recorded derivation entry for [id], with no fallback and no log
+     * (D-82/D-118 Q16): `null` means the metadata is missing, which the caller
+     * must treat as "ask the user", never as "silently use the default".
+     */
+    fun recordedDerivationBaseFor(id: String): String? = derivations.baseOf(id)
+
+    /** The application default built-in id (D-105); read-only, for UI ordering. */
+    fun defaultBaseId(): String = defaultStyleId
+
     private fun derivationBaseFor(source: StyleReadResult.Loaded): String {
         val recorded = derivations.baseOf(source.document.id)
         if (source.origin == StyleOrigin.USER && recorded == null) {
@@ -336,25 +428,74 @@ class StyleMutationCoordinator(
             ?: if (source.origin == StyleOrigin.BUILT_IN) source.document.id else defaultStyleId
     }
 
-    /** Restores one field, one section or the whole content from the derived base. */
+    /**
+     * Restores one field, one section or the whole content from the derived base
+     * (the recorded entry, or the default built-in with one warning when the
+     * entry is missing).
+     */
     suspend fun reset(
         id: String,
         expectedRevision: StyleRevision,
         scope: StyleResetScope,
+    ): StyleMutationResult = reset(id, expectedRevision, scope, baseId = null)
+
+    /**
+     * Same reset against an explicitly chosen [baseId] (D-118 Q16): used when the
+     * caller already surfaced the base to the user — the recorded entry named in
+     * the confirmation, or the user's choice when the entry is missing. An
+     * explicit base never logs or falls back; an unavailable one refuses with
+     * [StyleMutationResult.Failed] and writes nothing. Still one command under
+     * the same mutex, with the same revision check and typed results.
+     *
+     * [requireActive] is the Reset all ownership rule (D-118): the pointer is
+     * snapshotted through the mutation-only read inside the lock, so a
+     * confirmation for a style that is no longer active returns
+     * [StyleMutationResult.Failed] and writes nothing instead of resetting it.
+     */
+    suspend fun reset(
+        id: String,
+        expectedRevision: StyleRevision,
+        scope: StyleResetScope,
+        baseId: String?,
+        requireActive: Boolean = false,
     ): StyleMutationResult = operationMutex.withLock {
+        // Reset all is offered for the style the editor is showing, so it must
+        // not land on a style the pointer no longer names (D-118). Every
+        // production pointer change runs through this same mutex (switch,
+        // delete, and the auto-copy's activate), so the snapshot below and the
+        // write cannot interleave with one — the check is not a timing heuristic.
+        if (requireActive) {
+            when (val snapshot = profileStore.snapshotActiveId()) {
+                is ActiveIdSnapshot.Unreadable -> return@withLock Failed(
+                    id,
+                    "the active style pointer could not be read; nothing was reset: ${snapshot.detail}",
+                )
+
+                is ActiveIdSnapshot.Known -> if (snapshot.id != id) {
+                    return@withLock Failed(
+                        id,
+                        "style '$id' is no longer the active style; nothing was reset",
+                    )
+                }
+            }
+        }
         val current = when (val target = target(id, expectedRevision)) {
             is Target.User -> target
             is Target.Refused -> return@withLock target.result
         }
-        val recorded = derivations.baseOf(id)
-        if (recorded == null) {
-            logger.warn(
-                TAG,
-                "style '$id' has no derivation base; the default '$defaultStyleId' is used for the reset",
-            )
+        val effectiveBaseId = if (baseId != null) {
+            baseId
+        } else {
+            val recorded = derivations.baseOf(id)
+            if (recorded == null) {
+                logger.warn(
+                    TAG,
+                    "style '$id' has no derivation base; the default '$defaultStyleId' is used for the reset",
+                )
+            }
+            recorded ?: defaultStyleId
         }
-        val baseId = recorded ?: defaultStyleId
-        val base = baseDocument(baseId) ?: return@withLock unavailableBase(id, baseId)
+        val base = baseDocument(effectiveBaseId) ?: return@withLock unavailableBase(id, effectiveBaseId)
         val next = when (scope) {
             is StyleResetScope.Field -> when (val reset = StyleMerger.resetField(current.document, base, scope.path)) {
                 is StyleResetResult.Reset -> reset.document
@@ -371,7 +512,7 @@ class StyleMutationCoordinator(
 
             is StyleResetScope.All -> StyleMerger.resetAll(current.document, base)
         }
-        commit(id, next, baseId)
+        commit(id, next, effectiveBaseId)
     }
 
     suspend fun delete(id: String): StyleMutationResult = operationMutex.withLock {
@@ -405,8 +546,8 @@ class StyleMutationCoordinator(
     }
 
     /**
-     * D-97/F-41 recovery reset: replaces a damaged user file with the resolved
-     * default built-in's content under the damaged style's own id and records
+     * D-97/F-41 recovery reset: replaces a damaged user file with the shipped
+     * default built-in asset's content under the damaged style's own id and records
      * the default as its D-82 derivation base, in one committed write. A valid
      * style is refused (the ordinary reset owns it); the damaged bytes are not
      * kept — export them raw first if they are needed.
@@ -414,7 +555,7 @@ class StyleMutationCoordinator(
     suspend fun resetDamagedToDefault(id: String): StyleMutationResult =
         operationMutex.withLock {
             damagedTarget(id)?.let { refusal -> return@withLock refusal }
-            val base = baseDocument(defaultStyleId)
+            val base = baseDocument(defaultStyleId, builtInOnly = true)
                 ?: return@withLock unavailableBase(id, defaultStyleId)
             val replacement = base.copy(id = id)
             when (val written = write(replacement)) {
@@ -451,6 +592,34 @@ class StyleMutationCoordinator(
     }
 
     /**
+     * TODO 5e export: the normalized text of a usable style (built-in or user),
+     * read and written under the same operation mutex as every mutation so the
+     * bytes cannot come from a half-committed style. This is the text the
+     * Import/export area saves through the user's own SAF picker or shares; it
+     * is `StyleWriter` output, so re-importing it reproduces the same document
+     * (D-83). A damaged user file is a [StyleExportResult.Rejected]; the exact
+     * stored bytes stay the recovery path's [exportRaw].
+     */
+    suspend fun exportNormalized(id: String): StyleExportResult = operationMutex.withLock {
+        when (val read = repository.read(id)) {
+            is StyleReadResult.Loaded -> when (val written = StyleWriter.write(read.document)) {
+                is StyleWriteResult.Written -> StyleExportResult.Exported(
+                    id = read.document.id,
+                    name = read.document.name,
+                    text = written.text,
+                )
+
+                is StyleWriteResult.Failed -> StyleExportResult.Rejected(read.document.id, written.errors)
+            }
+
+            is StyleReadResult.Rejected -> StyleExportResult.Rejected(id, read.errors)
+            is StyleReadResult.NotFound -> StyleExportResult.NotFound(id)
+            is StyleReadResult.Unreadable -> StyleExportResult.Unreadable(id, read.detail)
+            is StyleReadResult.InvalidId -> StyleExportResult.InvalidId(id)
+        }
+    }
+
+    /**
      * `null` means [id] is a damaged user file (readable or not, decodable or
      * not); anything else is the typed refusal or absence the recovery command
      * must return unchanged.
@@ -474,6 +643,13 @@ class StyleMutationCoordinator(
      * The one file-and-pointer removal shared by [delete] and [deleteDamaged]:
      * snapshot the active id before deletion (D-113), delete the file and clear
      * the pointer when it pointed at it, then clear the derivation entry.
+     *
+     * A repository `NotFound` still means the style file is gone, and the
+     * snapshot already decided ownership: when the cleared pointer named [id],
+     * the pointer and derivation cleanup this command performed are reported as
+     * one completed active deletion ([Deleted]) rather than a bare absence. An
+     * inactive absence keeps [NotFound], and a derivation cleanup failure keeps
+     * [Partial] with both removal and ownership truth.
      */
     private suspend fun removeStyleFile(id: String): StyleMutationResult {
         val activeAtStart = when (val snapshot = profileStore.snapshotActiveId()) {
@@ -484,25 +660,42 @@ class StyleMutationCoordinator(
 
             is ActiveIdSnapshot.Known -> snapshot.id
         }
+        val wasActive = activeAtStart == id
         val outcome = try {
             profileStore.delete(id, activeAtStart)
         } catch (failure: IOException) {
-            return deletePointerFailure(id, pointerDetail(failure))
+            return deletePointerFailure(id, pointerDetail(failure), wasActive)
         } catch (failure: SecurityException) {
-            return deletePointerFailure(id, pointerDetail(failure))
+            return deletePointerFailure(id, pointerDetail(failure), wasActive)
         }
         return when (outcome) {
             is StyleDeleteOutcome.Deleted -> {
                 if (!derivations.clear(id)) {
-                    Partial(id, "the style was deleted but its derivation entry could not be cleared")
+                    Partial(
+                        id,
+                        "the style was deleted but its derivation entry could not be cleared",
+                        fileRemoved = true,
+                        wasActive = wasActive,
+                    )
                 } else {
-                    Deleted(id)
+                    Deleted(id, wasActive = wasActive)
                 }
             }
 
             is StyleDeleteOutcome.NotFound -> {
                 if (!derivations.clear(id)) {
-                    Partial(id, "no style file existed but its derivation entry could not be cleared")
+                    Partial(
+                        id,
+                        "no style file existed but its derivation entry could not be cleared",
+                        fileRemoved = true,
+                        wasActive = wasActive,
+                    )
+                } else if (wasActive) {
+                    // The file was already gone, but this command cleared the
+                    // pointer and the derivation entry, so the deletion it
+                    // completed is the active one: keep that ownership instead
+                    // of reporting a bare absence the caller cannot act on.
+                    Deleted(id, wasActive = true)
                 } else {
                     NotFound(id)
                 }
@@ -535,7 +728,12 @@ class StyleMutationCoordinator(
     suspend fun importWrite(
         document: StyleDocument,
         derivationBaseId: String = defaultStyleId,
-    ): StyleMutationResult = writeImported(document, derivationBaseId, activate = false)
+    ): StyleMutationResult = writeImported(
+        document,
+        derivationBaseId,
+        activate = false,
+        renameCopyOnNameCollision = true,
+    )
 
     /**
      * One restore write: the same collision resolution and derivation entry as
@@ -547,12 +745,18 @@ class StyleMutationCoordinator(
         document: StyleDocument,
         derivationBaseId: String = defaultStyleId,
         activate: Boolean,
-    ): StyleMutationResult = writeImported(document, derivationBaseId, activate)
+    ): StyleMutationResult = writeImported(
+        document,
+        derivationBaseId,
+        activate,
+        renameCopyOnNameCollision = false,
+    )
 
     private suspend fun writeImported(
         document: StyleDocument,
         derivationBaseId: String,
         activate: Boolean,
+        renameCopyOnNameCollision: Boolean,
     ): StyleMutationResult = operationMutex.withLock {
         if (baseDocument(derivationBaseId) == null) {
             return@withLock unavailableBase(document.id, derivationBaseId)
@@ -596,7 +800,25 @@ class StyleMutationCoordinator(
         }
         val savedAsCopy = targetId != document.id
         val imported = if (savedAsCopy) document.copy(id = targetId) else document
-        when (val written = write(imported)) {
+        // D-116 Q8 applies to every catalogue entry, not only create/rename: the
+        // check runs in this locked operation, so an import or restore cannot
+        // commit a name a concurrent or earlier rename already owns. The style
+        // being written is excluded, so a restore replacing its own entry keeps
+        // its name. A fresh-id import copy (D-83) takes the copy name instead of
+        // being refused; a restore keeps refusing another style's name.
+        val named = if (savedAsCopy && renameCopyOnNameCollision) {
+            val issue = nameIssue(imported.name, excludeId = targetId)
+            when {
+                issue == null -> imported
+                imported.name.trim().isEmpty() -> return@withLock Rejected(targetId, listOf(issue))
+                else -> imported.copy(name = uniqueCopyName(imported.name))
+            }
+        } else {
+            nameIssue(imported.name, excludeId = targetId)
+                ?.let { return@withLock Rejected(targetId, listOf(it)) }
+            imported
+        }
+        when (val written = write(named)) {
             is Write.Rejected -> Rejected(targetId, written.errors)
             is Write.Failed -> Failed(targetId, written.detail)
             is Write.Saved -> {
@@ -605,7 +827,7 @@ class StyleMutationCoordinator(
                     return@withLock Partial(
                         targetId,
                         "the style was saved but its derivation base could not be recorded",
-                        imported,
+                        named,
                         revision,
                     )
                 }
@@ -613,13 +835,13 @@ class StyleMutationCoordinator(
                 if (activate) {
                     val failure = switchLocked(targetId)
                     if (failure != null) {
-                        return@withLock Partial(targetId, failure, imported, revision)
+                        return@withLock Partial(targetId, failure, named, revision)
                     }
                     activated = true
                 }
                 Saved(
                     id = targetId,
-                    document = imported,
+                    document = named,
                     revision = revision,
                     derivationBaseId = derivationBaseId,
                     activated = activated,
@@ -693,8 +915,8 @@ class StyleMutationCoordinator(
             )
         }
 
-    private fun baseDocument(baseId: String): StyleDocument? =
-        when (val read = repository.read(baseId)) {
+    private fun baseDocument(baseId: String, builtInOnly: Boolean = false): StyleDocument? =
+        when (val read = if (builtInOnly) repository.readBuiltIn(baseId) else repository.read(baseId)) {
             is StyleReadResult.Loaded -> read.document
             is StyleReadResult.NotFound -> null
             is StyleReadResult.Rejected -> null
@@ -723,9 +945,24 @@ class StyleMutationCoordinator(
             pointerDetail(failure)
         }
 
-    private fun deletePointerFailure(id: String, detail: String): StyleMutationResult =
-        if (repository.read(id) is StyleReadResult.NotFound) {
-            Partial(id, "the style file was removed but the active pointer could not be cleared: $detail")
+    /**
+     * The pointer write failed after [removeStyleFile] committed the repository
+     * delete. Removal is decided from the user file itself, never from
+     * [StyleRepository.read], which resolves a built-in asset with the same id
+     * and would misreport a deleted shadow as still present.
+     */
+    private fun deletePointerFailure(
+        id: String,
+        detail: String,
+        wasActive: Boolean,
+    ): StyleMutationResult =
+        if (!repository.userFileExists(id)) {
+            Partial(
+                id,
+                "the style file was removed but the active pointer could not be cleared: $detail",
+                fileRemoved = true,
+                wasActive = wasActive,
+            )
         } else {
             Failed(id, detail)
         }
@@ -734,6 +971,43 @@ class StyleMutationCoordinator(
         id,
         "the derivation base '$baseId' is unavailable; nothing was written",
     )
+
+    /**
+     * D-116 Q8 name rule: a non-blank name no other listed style (built-in or
+     * user, damaged rows included) already uses case-insensitively. `null`
+     * means the name is free.
+     */
+    private fun nameIssue(name: String, excludeId: String?): StyleIssue? {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) {
+            return StyleIssue(NAME_PATH, "enter a name for the style")
+        }
+        val taken = repository.listing().any { entry ->
+            entry.id != excludeId && entry.name.trim().equals(trimmed, ignoreCase = true)
+        }
+        return if (taken) {
+            StyleIssue(NAME_PATH, "another style is already called '$trimmed'")
+        } else {
+            null
+        }
+    }
+
+    /**
+     * D-83/D-116 Q8 copy name: the editor's `<name> copy`, `<name> copy 2`, …
+     * convention, made unique case-insensitively against every listed style so
+     * a fresh-id import never commits a duplicate name.
+     */
+    private fun uniqueCopyName(name: String): String {
+        val stem = name.trim()
+        val taken = repository.listing().map { entry -> entry.name.trim().lowercase() }.toSet()
+        val first = "$stem copy"
+        if (first.lowercase() !in taken) return first
+        var index = 2
+        while ("$stem copy $index".lowercase() in taken) {
+            index += 1
+        }
+        return "$stem copy $index"
+    }
 
     private fun invalidId(id: String): StyleMutationResult =
         Rejected(id, listOf(StyleIssue("id", "invalid style id '$id'")))
@@ -755,5 +1029,6 @@ class StyleMutationCoordinator(
     private companion object {
         private const val TAG = "styleMutation"
         private const val ID_ATTEMPTS = 8
+        private const val NAME_PATH = "name"
     }
 }

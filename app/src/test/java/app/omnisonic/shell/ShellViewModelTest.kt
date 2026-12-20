@@ -64,6 +64,44 @@ class ShellViewModelTest {
         }
     }
 
+    @Test
+    fun styleOfferIsVisibleOnceAfterOnboardingCompletesAndNeverBefore() = runBlocking {
+        val db = OmnisonicDatabaseFactory(
+            ApplicationProvider.getApplicationContext(),
+        ).openInMemory()
+        try {
+            val store = tempShellStore("style-offer")
+            val viewModel = ShellViewModel(
+                shellPreferences = store,
+                database = db,
+            )
+
+            assertThat(withTimeout(TIMEOUT_MS) { viewModel.state.first { it != null } }!!
+                .styleOfferVisible).isFalse()
+
+            store.completeOnboardingStep("providerSetup")
+            store.completeOnboardingStep("librarySync")
+
+            assertThat(
+                withTimeout(TIMEOUT_MS) {
+                    viewModel.state.first { it?.styleOfferVisible == true }
+                }!!.styleOfferVisible,
+            ).isTrue()
+
+            viewModel.markStyleOfferSeen()
+
+            assertThat(
+                withTimeout(TIMEOUT_MS) {
+                    viewModel.state.first {
+                        it?.onboardingComplete == true && it.styleOfferVisible == false
+                    }
+                }!!.styleOfferVisible,
+            ).isFalse()
+        } finally {
+            db.close()
+        }
+    }
+
     private fun providerRow(): ProviderEntity = ProviderEntity(
         id = 1,
         name = "Home",

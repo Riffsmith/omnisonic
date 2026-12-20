@@ -1,6 +1,5 @@
 package app.omnisonic.feature.library.ui
 
-import android.content.res.Configuration
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -32,7 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import app.omnisonic.feature.library.R
@@ -51,7 +49,9 @@ fun LibraryHubScreen(
     modifier: Modifier = Modifier,
 ) {
     val tokens = OmnisonicTheme.tokens
-    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // D-121: the hub has no geometry of its own; its tile grid follows the
+    // resolved Albums group, so one resolved group drives both surfaces.
+    val geometry = libraryGeometry(LibrarySection.ALBUMS)
     Column(modifier = modifier.fillMaxSize()) {
         Surface(
             shape = MaterialTheme.shapes.large,
@@ -83,17 +83,17 @@ fun LibraryHubScreen(
                 )
             }
         }
-        Spacer(Modifier.height(tokens.layout.gridSpacing))
+        Spacer(Modifier.height(geometry.spacing))
         LazyVerticalGrid(
-            columns = GridCells.Fixed(tokens.layout.gridColumnsFor(isLandscape)),
+            columns = GridCells.Fixed(geometry.columns),
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(
                 start = tokens.layout.pagePadding,
                 end = tokens.layout.pagePadding,
                 bottom = tokens.layout.pagePadding,
             ),
-            horizontalArrangement = Arrangement.spacedBy(tokens.layout.gridSpacing),
-            verticalArrangement = Arrangement.spacedBy(tokens.layout.gridSpacing),
+            horizontalArrangement = Arrangement.spacedBy(geometry.spacing),
+            verticalArrangement = Arrangement.spacedBy(geometry.spacing),
         ) {
             items(LibrarySection.DEFAULT_ORDER, key = { it.id }) { section ->
                 SectionEntry(

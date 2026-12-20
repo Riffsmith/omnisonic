@@ -33,7 +33,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -61,13 +64,18 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import app.omnisonic.core.data.backup.SafBackupDocumentSink
+import app.omnisonic.core.data.style.SafStyleImportSource
+import app.omnisonic.core.model.style.PlayerAction
 import app.omnisonic.feature.library.browse.LibraryBrowseViewModel
 import app.omnisonic.feature.library.browse.LibrarySection
 import app.omnisonic.feature.library.detail.DetailViewModel
 import app.omnisonic.feature.library.history.HistoryViewModel
+import app.omnisonic.feature.library.home.HomeViewModel
 import app.omnisonic.feature.library.miniplayer.MiniPlayerUiState
 import app.omnisonic.feature.library.miniplayer.MiniPlayerViewModel
 import app.omnisonic.feature.library.nowplaying.NowPlayingViewModel
+import app.omnisonic.feature.library.nowplaying.PlayerActionCommands
 import app.omnisonic.feature.downloads.workspace.DownloadsRoute
 import app.omnisonic.feature.downloads.workspace.DownloadsViewModel
 import app.omnisonic.feature.library.downloads.LibraryDownloadActionsViewModel
@@ -93,6 +101,7 @@ import app.omnisonic.feature.settings.shell.ShellNavigationResolver
 import app.omnisonic.feature.settings.styleeditor.StyleEditorArea
 import app.omnisonic.feature.settings.styleeditor.StyleEditorAreaRoute
 import app.omnisonic.feature.settings.styleeditor.StyleEditorHubRoute
+import app.omnisonic.feature.settings.styleeditor.StyleEditorImportExportCallbacks
 import app.omnisonic.feature.settings.styleeditor.StyleEditorViewModel
 import app.omnisonic.feature.settings.sync.LibrarySyncManagerViewModel
 import app.omnisonic.feature.settings.sync.LibrarySyncStepRoute
@@ -103,6 +112,7 @@ import app.omnisonic.feature.settings.ui.ShellSettingsScreen
 import app.omnisonic.feature.settings.R
 import app.omnisonic.feature.settings.shell.ShellSettingsViewModel
 import app.omnisonic.feature.settings.ui.label
+import app.omnisonic.share.StyleExportShare
 import app.omnisonic.style.DefaultStyleTokenSource
 import app.omnisonic.style.NavigationLabelMode
 import app.omnisonic.style.NavigationLayout
@@ -122,13 +132,16 @@ fun OmnisonicApp(
     pendingSyncViewModel: PendingSyncViewModel = hiltViewModel(),
     miniPlayerViewModel: MiniPlayerViewModel = hiltViewModel(),
     searchViewModel: SearchViewModel = hiltViewModel(),
+    homeViewModel: HomeViewModel = hiltViewModel(),
     openDownloadsRequest: Boolean = false,
     onOpenDownloadsHandled: () -> Unit = {},
     tokenSource: ObservableStyleTokenSource = DefaultStyleTokenSource,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val miniPlayer by miniPlayerViewModel.state.collectAsStateWithLifecycle()
+    val miniPlayerAlbumTitle by miniPlayerViewModel.albumTitle.collectAsStateWithLifecycle()
     OmnisonicTheme(source = tokenSource) {
+        SystemBarAppearance(MaterialTheme.colorScheme.background)
         val shell = state
         if (shell == null) {
             Surface(
@@ -145,18 +158,21 @@ fun OmnisonicApp(
                 syncManagerViewModel = syncManagerViewModel,
                 pendingSyncViewModel = pendingSyncViewModel,
                 searchViewModel = searchViewModel,
+                homeViewModel = homeViewModel,
                 miniPlayerState = miniPlayer,
+                miniPlayerAlbumTitle = miniPlayerAlbumTitle,
+                // T8R-C2: these are the compact transport's event seam only.
+                // The shell dispatches every slot through PlayerActionCommands,
+                // so the callback must not also command playback (one command,
+                // one event).
                 onMiniPlayerTogglePlayPause = {
                     viewModel.logUserAction("mini-player:toggle")
-                    miniPlayerViewModel.togglePlayPause()
                 },
                 onMiniPlayerPrevious = {
                     viewModel.logUserAction("mini-player:previous")
-                    miniPlayerViewModel.previous()
                 },
                 onMiniPlayerNext = {
                     viewModel.logUserAction("mini-player:next")
-                    miniPlayerViewModel.next()
                 },
                 libraryDownloadViewModelProvider = { hiltViewModel() },
                 downloadSettingsViewModelProvider = { hiltViewModel() },
@@ -165,6 +181,8 @@ fun OmnisonicApp(
                 onUserAction = viewModel::logUserAction,
                 openDownloadsRequest = openDownloadsRequest,
                 onOpenDownloadsHandled = onOpenDownloadsHandled,
+                onStyleOfferShown = viewModel::markStyleOfferSeen,
+                onDismissStyleOffer = viewModel::markStyleOfferSeen,
             )
         }
     }
@@ -188,7 +206,9 @@ fun OmnisonicShell(
     syncManagerViewModel: LibrarySyncManagerViewModel,
     pendingSyncViewModel: PendingSyncViewModel,
     searchViewModel: SearchViewModel,
+    homeViewModel: HomeViewModel? = null,
     miniPlayerState: MiniPlayerUiState = MiniPlayerUiState(),
+    miniPlayerAlbumTitle: String? = null,
     onMiniPlayerTogglePlayPause: () -> Unit = {},
     onMiniPlayerPrevious: () -> Unit = {},
     onMiniPlayerNext: () -> Unit = {},
@@ -207,6 +227,8 @@ fun OmnisonicShell(
     onUserAction: (String) -> Unit = {},
     openDownloadsRequest: Boolean = false,
     onOpenDownloadsHandled: () -> Unit = {},
+    onStyleOfferShown: () -> Unit = {},
+    onDismissStyleOffer: () -> Unit = {},
     styleEditorViewModelProvider: (@Composable () -> StyleEditorViewModel)? = null,
 ) {
     val controller = navController ?: rememberNavController()
@@ -286,8 +308,24 @@ fun OmnisonicShell(
 
     val swipeZoneRegistry = rememberSwipeZoneRegistry()
     val currentRoute = backStackEntry?.destination?.route ?: state.startRoute
+    // D-120: the direct player destination is a full-window host, so the shell
+    // does not consume its system-bar inset; every other destination keeps it.
+    val contentInset = shellContentInset(currentRoute)
     LaunchedEffect(currentRoute) { onRouteChanged(currentRoute) }
     val showMiniPlayer = miniPlayerState.isVisible && currentRoute != ShellRoutes.NOW_PLAYING
+    // D-123 Q23: the offer is marked seen when it is first presented, so it
+    // appears exactly once even when it is dismissed or ignored. The local latch
+    // keeps it on screen after the persisted flag flips, until the user opens or
+    // dismisses it; it is saveable so an Activity recreation mid-offer does not
+    // lose it, and the flag itself prevents any later presentation.
+    var offerPresented by rememberSaveable { mutableStateOf(false) }
+    var offerDismissed by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(state.styleOfferVisible) {
+        if (state.styleOfferVisible) {
+            offerPresented = true
+            onStyleOfferShown()
+        }
+    }
 
     // The player is a shell-level sheet (ui/player-sheet.md §1): it slides with
     // the finger over the current route instead of navigating to it, so the
@@ -384,12 +422,43 @@ fun OmnisonicShell(
 
     val miniPlayer: @Composable (Modifier) -> Unit = { miniModifier ->
         if (showMiniPlayer) {
+            // T8C-02: the compact slots dispatch through the same production
+            // command matrix as the expanded player, and read the same queue
+            // state, so no rendered compact action can silently do nothing.
+            val commandsViewModel = nowPlayingViewModelProvider()
+            val commandsState by commandsViewModel.state.collectAsStateWithLifecycle()
+            val compactCommands = remember(commandsViewModel, sheet, onUserAction) {
+                PlayerActionCommands(
+                    viewModel = commandsViewModel,
+                    openQueue = {
+                        onUserAction("mini-player:open-queue")
+                        sheet.openSwipeUpTarget()
+                    },
+                    openLyrics = commandsViewModel::togglePane,
+                )
+            }
+            // T8R-C2: every compact slot action has exactly one command owner
+            // and one event. The three default transport slots emit their
+            // documented user-action event through the host callbacks (log
+            // only), then this dispatcher issues the single command.
+            val onCompactAction: (PlayerAction) -> Unit = { action ->
+                when (action) {
+                    PlayerAction.PLAY_PAUSE -> onMiniPlayerTogglePlayPause()
+                    PlayerAction.PREVIOUS -> onMiniPlayerPrevious()
+                    PlayerAction.NEXT -> onMiniPlayerNext()
+                    else -> Unit
+                }
+                compactCommands.dispatch(action)
+            }
+            // The callbacks are the event seam, not commands, so the bar's
+            // preview-only per-slot parameters stay empty: every slot goes
+            // through the one dispatcher above.
             MiniPlayerBar(
                 state = miniPlayerState,
                 swipeZoneRegistry = swipeZoneRegistry,
-                onTogglePlayPause = onMiniPlayerTogglePlayPause,
-                onPrevious = onMiniPlayerPrevious,
-                onNext = onMiniPlayerNext,
+                onTogglePlayPause = {},
+                onPrevious = {},
+                onNext = {},
                 onExpand = {
                     onUserAction("mini-player:expand")
                     sheet.openNowPlaying()
@@ -397,6 +466,10 @@ fun OmnisonicShell(
                 modifier = miniModifier,
                 sheetDrag = sheetDrag,
                 sheetPosition = { sheet.position },
+                albumTitle = miniPlayerAlbumTitle,
+                shuffleEnabled = commandsState.shuffleEnabled,
+                repeatMode = commandsState.repeatMode,
+                onAction = onCompactAction,
             )
         }
     }
@@ -425,11 +498,12 @@ fun OmnisonicShell(
         if (isLandscape && navLayout == NavigationLayout.RAIL) {
             // Insets are applied once, here: content, mini-player and rail move
             // above the IME together (search-tab-fixes.md §B2). Navigation bars
-            // are handled too because targetSdk 36 is edge-to-edge.
+            // are handled too because targetSdk 36 is edge-to-edge. D-120: the
+            // player destination keeps the rail inset but not the content one.
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .navigationBarsPadding()
+                    .then(if (contentInset == ShellContentInset.NAVIGATION_BARS) Modifier.navigationBarsPadding() else Modifier)
                     .imePadding(),
             ) {
                 ShellNavRail(
@@ -437,6 +511,11 @@ fun OmnisonicShell(
                     pagerState = pagerState,
                     labelMode = labelMode,
                     onSelect = onTabTapped,
+                    modifier = if (contentInset == ShellContentInset.NAVIGATION_BARS) {
+                        Modifier
+                    } else {
+                        Modifier.navigationBarsPadding()
+                    },
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     ShellContentArea(
@@ -453,6 +532,7 @@ fun OmnisonicShell(
                         syncManagerViewModel = syncManagerViewModel,
                         pendingSyncViewModel = pendingSyncViewModel,
                         searchViewModel = searchViewModel,
+                        homeViewModel = homeViewModel,
                         detailViewModelProvider = detailViewModelProvider,
                         nowPlayingViewModelProvider = nowPlayingViewModelProvider,
                         queueViewModelProvider = queueViewModelProvider,
@@ -485,7 +565,7 @@ fun OmnisonicShell(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .navigationBarsPadding()
+                    .then(if (contentInset == ShellContentInset.NAVIGATION_BARS) Modifier.navigationBarsPadding() else Modifier)
                     .imePadding(),
             ) {
                 ShellContentArea(
@@ -502,6 +582,7 @@ fun OmnisonicShell(
                     syncManagerViewModel = syncManagerViewModel,
                     pendingSyncViewModel = pendingSyncViewModel,
                     searchViewModel = searchViewModel,
+                    homeViewModel = homeViewModel,
                     detailViewModelProvider = detailViewModelProvider,
                     nowPlayingViewModelProvider = nowPlayingViewModelProvider,
                     queueViewModelProvider = queueViewModelProvider,
@@ -538,6 +619,19 @@ fun OmnisonicShell(
                 }
             }
         }
+        if ((state.styleOfferVisible || offerPresented) && !offerDismissed) {
+            StyleOfferCard(
+                onOpen = {
+                    offerDismissed = true
+                    onUserAction("style-offer:open")
+                    controller.navigateTo(ShellRoutes.STYLE_EDITOR)
+                },
+                onDismiss = {
+                    offerDismissed = true
+                    onDismissStyleOffer()
+                },
+            )
+        }
         PlayerSheetOverlay(
             state = sheet,
             swipeUpTarget = swipeUpTargetSheet,
@@ -571,6 +665,7 @@ private fun ShellContentArea(
     syncManagerViewModel: LibrarySyncManagerViewModel,
     pendingSyncViewModel: PendingSyncViewModel,
     searchViewModel: SearchViewModel,
+    homeViewModel: HomeViewModel?,
     detailViewModelProvider: @Composable () -> DetailViewModel,
     nowPlayingViewModelProvider: @Composable () -> NowPlayingViewModel,
     queueViewModelProvider: @Composable () -> QueueViewModel,
@@ -629,6 +724,7 @@ private fun ShellContentArea(
             syncManagerViewModel = syncManagerViewModel,
             pendingSyncViewModel = pendingSyncViewModel,
             searchViewModel = searchViewModel,
+            homeViewModel = homeViewModel,
             onOpenDownloads = onOpenDownloads,
             onOpenSetup = onOpenSetup,
             onOpenStyleEditor = onOpenStyleEditor,
@@ -661,10 +757,12 @@ private fun ShellNavRail(
     pagerState: PagerState,
     labelMode: NavigationLabelMode,
     onSelect: (MainTab) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val navBarStyle = OmnisonicTheme.tokens.surfaces.navBar
     val selectedPage = pagerState.currentPage
     NavigationRail(
+        modifier = modifier,
         containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = navBarStyle.alpha),
     ) {
         tabs.forEachIndexed { index, tab ->
@@ -912,6 +1010,14 @@ internal fun ShellNavHost(
             } else {
                 val editorViewModel = styleEditorViewModelProvider()
                 val stylesState by editorViewModel.stylesState.collectAsStateWithLifecycle()
+                val appearanceState by editorViewModel.appearanceState.collectAsStateWithLifecycle()
+                val backgroundState by editorViewModel.backgroundState.collectAsStateWithLifecycle()
+                val nowPlayingState by editorViewModel.nowPlayingState.collectAsStateWithLifecycle()
+                val homeState by editorViewModel.homeState.collectAsStateWithLifecycle()
+                val libraryState by editorViewModel.libraryState.collectAsStateWithLifecycle()
+                val importExportState by editorViewModel.importExportState.collectAsStateWithLifecycle()
+                val advancedState by editorViewModel.advancedState.collectAsStateWithLifecycle()
+                val importExportContext = LocalContext.current
                 StyleEditorAreaRoute(
                     area = area,
                     onBack = { navController.popBackStack() },
@@ -935,6 +1041,72 @@ internal fun ShellNavHost(
                         navController.navigateTo(ShellRoutes.styleEditorPreview(StyleEditorArea.LIBRARY.id))
                     },
                     onPreviewNowPlaying = onPreviewNowPlaying,
+                    homeState = homeState,
+                    onMoveHomeSection = editorViewModel::moveHomeSection,
+                    onSetHomeSectionVisible = editorViewModel::setHomeSectionVisible,
+                    libraryState = libraryState,
+                    onStepLibraryColumns = editorViewModel::stepLibraryColumns,
+                    appearanceState = appearanceState,
+                    onSetColorSource = editorViewModel::setColorSource,
+                    onSetSeedColor = editorViewModel::setSeedColor,
+                    onSetColorPalette = editorViewModel::setColorPalette,
+                    onSetColorContrast = editorViewModel::setColorContrast,
+                    onSetCornerScale = editorViewModel::setCornerScale,
+                    onSetFontFamily = editorViewModel::setFontFamily,
+                    onSetEffectsQuality = editorViewModel::setEffectsQuality,
+                    onResetAppearanceField = editorViewModel::resetAppearanceField,
+                    onResetAppearanceScreen = editorViewModel::resetAppearanceScreen,
+                    backgroundState = backgroundState,
+                    onSetBackgroundPreset = editorViewModel::setBackgroundPreset,
+                    onSetLegibilityShield = editorViewModel::setLegibilityShield,
+                    onResetBackground = editorViewModel::resetBackground,
+                    onResetBackgroundTo = editorViewModel::resetBackgroundTo,
+                    nowPlayingState = nowPlayingState,
+                    onSelectNowPlayingSurface = editorViewModel::selectNowPlayingSurface,
+                    onMoveNowPlayingBlock = editorViewModel::moveNowPlayingBlock,
+                    onSetNowPlayingBlockVisible = editorViewModel::setNowPlayingBlockVisible,
+                    onInsertNowPlayingBlock = editorViewModel::insertNowPlayingBlock,
+                    onResetNowPlayingBlock = editorViewModel::resetNowPlayingBlock,
+                    onResetNowPlayingButton = editorViewModel::resetNowPlayingButton,
+                    onResetNowPlayingScreen = editorViewModel::resetNowPlayingScreen,
+                    onInsertNowPlayingPlaceholder = { slot, caret, placeholder ->
+                        editorViewModel.insertTemplatePlaceholder(
+                            nowPlayingState.surface,
+                            slot,
+                            caret,
+                            placeholder,
+                        )
+                    },
+                    advancedState = advancedState,
+                    importExportState = importExportState,
+                    importExportCallbacks = StyleEditorImportExportCallbacks(
+                        onImportDocument = { uri ->
+                            editorViewModel.importStyle(
+                                SafStyleImportSource(importExportContext.contentResolver, uri),
+                            )
+                        },
+                        onSaveDocument = { uri ->
+                            editorViewModel.saveStyleExport(
+                                SafBackupDocumentSink(importExportContext.contentResolver, uri),
+                            )
+                        },
+                        onShare = {
+                            editorViewModel.shareStyleExport { export ->
+                                importExportContext.startActivity(
+                                    StyleExportShare.intent(
+                                        context = importExportContext,
+                                        styleId = export.styleId,
+                                        fileName = export.fileName,
+                                        text = export.text,
+                                    ),
+                                )
+                            }
+                        },
+                        onUseImported = editorViewModel::useImportedStyle,
+                        onDismissReport = editorViewModel::dismissImportReport,
+                        onDismissFailure = editorViewModel::dismissImportFailure,
+                        onDismissExport = editorViewModel::dismissExportNotice,
+                    ),
                 )
             }
         }

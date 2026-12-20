@@ -42,7 +42,7 @@ A ZIP written to a user-picked SAF document (`BackupDocumentSink`;
 | `providers/<id>/user-data.json` | One JSON array of `SongUserData` per provider |
 | `providers/<id>/events.json` | One JSON array of `PlayEventRecord` per provider — the full event log |
 | `settings.json` | `BackupSettingsSnapshot` (album count rule, supporting-credit toggle, paused provider ids, play threshold, minimum resume position) |
-| `style.json` | Optional raw style profile JSON; present only when the caller supplies it, and then referenced from the manifest |
+| `style.json` | Optional normalized active style document; present only when the caller supplies a typed `BackupStylePayload`, written as `StyleWriter` output and then referenced from the manifest (D-85, TODO 5e) |
 
 All JSON entries are UTF-8, indented for inspection. `java.util.zip` only — no
 streaming ZIP library.
@@ -50,10 +50,15 @@ streaming ZIP library.
 ## Manifest
 
 `BackupManifest(formatVersion, appVersion, createdAtMs, providers,
-settingsEntry, styleEntry)`; each `ProviderBackupSection(providerId, name,
+settingsEntry, styleEntry, styleBaseId)`; each `ProviderBackupSection(providerId, name,
 userDataEntry, eventsEntry, songCount, eventCount)`. `formatVersion` starts at
 `1` (`BackupFormat.FORMAT_VERSION`) and is a required field on decode; the
 reader rejects any other (or missing) value before writing anything (§Restore).
+
+`styleBaseId` (optional, default `null`) records the D-82 derivation base of the
+backed-up style. It is additive with a decode default, so backups written before
+TODO 5e still decode; such a backup carries no base and restore must ask for one
+instead of assigning the application default (§Restore, D-85/D-86).
 
 ## Row shapes
 
@@ -92,6 +97,15 @@ App version and style profile come in as call parameters (the app layer owns
 `PlayAggregateSettings` + `HistoryRecordingGate`. Device feel / SAF behaviour
 of a real export: [UNKNOWN] — logged, not marked VERIFIED.
 
+[VERIFIED — source/test, TODO 5e/D-85] The style parameter is a typed
+`BackupStylePayload(document, baseId)`; the writer normalizes it with
+`StyleWriter` and validates `baseId` against the shipped built-ins through
+`StyleRepository.readBuiltIn`, **before the sink is opened**, so a refusal
+(`BackupStyleException`) never truncates the user's chosen file. The stored
+`style.json` is the writer's canonical text, never arbitrary input text and
+never the fallback built-in standing in for a damaged style. `styleBaseId` is
+copied into the manifest.
+
 ## Restore (task 7, `BackupRestorer`, D-36)
 
 `BackupRestorer.readBackup` parses and validates the whole ZIP **before any
@@ -109,6 +123,22 @@ database write** and rejects with a `BackupRestoreException`:
   match the decoded arrays, rows without identity (`externalId`/`filePath`,
   `playedAtMs`), an unknown `albumCountRule`, or a non-JSON style entry →
   `MalformedEntry`.
+
+[VERIFIED — source/test, TODO 5e/D-85] The style entry is part of that
+validation: it is migrated, decoded and normalized while the ZIP is read, and
+an unreadable or invalid style rejects the whole restore with `MalformedEntry`
+before any Room/settings/file/pointer write. A manifest `styleBaseId` that is
+not a shipped built-in (a `readBuiltIn` miss, so a user file shadowing the id
+does not count) rejects the same way. The normalized text and the parsed
+document are returned in `ParsedBackup` (`styleProfileJson`, `styleDocument`,
+`styleBaseId`) for the style restore step. `StyleBackupRestore.plan` is the
+read-only preflight — `Ready` with a recorded base, `BaseChoiceRequired` with
+the shipped built-ins (application default first) when the backup predates
+`styleBaseId`, or `Rejected` — and `apply` calls the 5a0 coordinator's
+`restoreWrite` **after** the data restore (D-86), reporting `RestoredActive`,
+`SavedInactive` (including a pointer failure) or `Rejected`. There is no
+global cross-store atomicity claim (P-09): data, settings, style file and
+pointer are ordered, not one transaction.
 
 `preview(parsed)` is read-only and reports per provider section the resolved
 local provider id, backup song/event counts, merge-only `newEvents` /

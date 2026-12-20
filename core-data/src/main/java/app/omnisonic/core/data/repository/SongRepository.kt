@@ -5,6 +5,7 @@ import app.omnisonic.core.data.db.OmnisonicDatabase
 import app.omnisonic.core.data.db.entity.SongEntity
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.flow.Flow
 
 /**
  * Materialises songs from degraded sources (queue snapshots, play events, UI
@@ -57,4 +58,12 @@ class SongRepository @Inject constructor(
 
     suspend fun selectByProviderAndExternal(providerId: Long, externalId: String): SongEntity? =
         db.songDao().selectByProviderAndExternal(providerId, externalId)
+
+    /** TODO 8b (F-21): album title by song row id, null when unlinked or absent. */
+    fun observeAlbumTitleBySongRow(songRowId: Long): Flow<String?> =
+        db.songDao().observeAlbumTitleBySongRow(songRowId)
+
+    /** TODO 8b (F-21): album title by (providerId, externalId), null when absent. */
+    fun observeAlbumTitleByIdentity(providerId: Long, externalId: String): Flow<String?> =
+        db.songDao().observeAlbumTitleByIdentity(providerId, externalId)
 }

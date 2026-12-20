@@ -62,6 +62,15 @@ class LibraryScrollGestureTest {
     @get:Rule
     val composeRule = createComposeRule()
 
+    /** The hub follows the resolved Albums group (D-121), so one album column is one hub column. */
+    private fun oneColumnHubTokens(): StyleTokens = DefaultStyleTokens.copy(
+        library = DefaultStyleTokens.library.copy(
+            albums = DefaultStyleTokens.library.albums.copy(
+                portrait = DefaultStyleTokens.library.albums.portrait.copy(columns = 1),
+            ),
+        ),
+    )
+
     private fun setShell(
         state: ShellUiState = fixedState(ShellRoutes.LIBRARY),
         tokens: StyleTokens = DefaultStyleTokens,
@@ -130,11 +139,7 @@ class LibraryScrollGestureTest {
     @Test
     fun verticalDragScrollsTheLibraryHub() {
         // One column makes the five hub entries taller than the viewport.
-        setShell(
-            tokens = DefaultStyleTokens.copy(
-                layout = DefaultStyleTokens.layout.copy(gridColumnsPortrait = 1),
-            ),
-        )
+        setShell(tokens = oneColumnHubTokens())
         composeRule.waitForIdle()
         val before = verticalScrollOffsets()
         assertThat(before).isNotEmpty()
@@ -165,11 +170,7 @@ class LibraryScrollGestureTest {
     fun slowVerticalDragStartsAScrollOnTheLibraryHub() {
         // Control for the section test below: on a tab page no ancestor
         // absorbs input, so a slow drag start must always scroll.
-        setShell(
-            tokens = DefaultStyleTokens.copy(
-                layout = DefaultStyleTokens.layout.copy(gridColumnsPortrait = 1),
-            ),
-        )
+        setShell(tokens = oneColumnHubTokens())
         composeRule.waitForIdle()
 
         slowDragUpOnContent()

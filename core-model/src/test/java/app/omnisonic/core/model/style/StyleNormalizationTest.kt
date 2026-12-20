@@ -12,9 +12,9 @@ class StyleNormalizationTest {
           "id": "style-loose",
           "nowPlaying": {
             "compact": {
-              "progress": {"heightDp": 1.5, "showRemainingTime": true, "appearance": "HAIRLINE"},
-              "buttons": [{"action": "NEXT"}],
-              "blocks": [{"kind": "ARTWORK"}, {"kind": "TITLE", "visible": false}]
+              "progress": {"heightDp": 1.5, "showRemainingTime": false, "appearance": "HAIRLINE"},
+              "buttons": [{"action": "NEXT"}, {"action": "PLAY_PAUSE"}],
+              "blocks": [{"kind": "ARTWORK"}, {"kind": "CONTROLS"}, {"visible": false, "kind": "TITLE"}]
             }
           },
           "pages": {
@@ -48,9 +48,9 @@ class StyleNormalizationTest {
           },
           "nowPlaying": {
             "compact": {
-              "blocks": [{"kind": "ARTWORK"}, {"visible": false, "kind": "TITLE"}],
-              "buttons": [{"action": "NEXT"}],
-              "progress": {"appearance": "HAIRLINE", "showRemainingTime": true, "heightDp": 1.5}
+              "blocks": [{"kind": "ARTWORK"}, {"kind": "CONTROLS"}, {"visible": false, "kind": "TITLE"}],
+              "buttons": [{"action": "NEXT"}, {"action": "PLAY_PAUSE"}],
+                                    "progress": {"appearance": "HAIRLINE", "showRemainingTime": false, "heightDp": 1.5}
             }
           },
           "trailingMystery": {}

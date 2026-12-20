@@ -155,6 +155,20 @@
         "appearance": "HAIRLINE",
         "heightDp": 2,
         "showRemainingTime": false
+      },
+      "topBar": {
+        "text": {
+          "title": {
+            "template": "%title%",
+            "alignment": "START",
+            "maxLines": 1
+          },
+          "subtitle": {
+            "template": "%artist%",
+            "alignment": "START",
+            "maxLines": 1
+          }
+        }
       }
     },
     "expanded": {
@@ -232,6 +246,20 @@
           "appearance": "SLIDER",
           "heightDp": 4,
           "showRemainingTime": true
+        },
+        "topBar": {
+          "text": {
+            "title": {
+              "template": "%title%",
+              "alignment": "START",
+              "maxLines": 1
+            },
+            "subtitle": {
+              "template": "%artist%",
+              "alignment": "START",
+              "maxLines": 1
+            }
+          }
         }
       },
       "landscape": {
@@ -308,6 +336,20 @@
           "appearance": "SLIDER",
           "heightDp": 4,
           "showRemainingTime": true
+        },
+        "topBar": {
+          "text": {
+            "title": {
+              "template": "%title%",
+              "alignment": "START",
+              "maxLines": 1
+            },
+            "subtitle": {
+              "template": "%artist%",
+              "alignment": "START",
+              "maxLines": 1
+            }
+          }
         }
       }
     },

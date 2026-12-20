@@ -8,6 +8,10 @@ import app.omnisonic.core.data.db.entity.SongEntity
 import app.omnisonic.core.data.history.HistoryPreferencesStore
 import app.omnisonic.core.data.history.HistoryRecordingGate
 import app.omnisonic.core.data.json.OmnisonicJson
+import app.omnisonic.core.data.style.StyleReadResult
+import app.omnisonic.core.data.style.StyleRepository
+import app.omnisonic.core.model.style.StyleWriteResult
+import app.omnisonic.core.model.style.StyleWriter
 import com.squareup.moshi.Types
 import java.io.BufferedOutputStream
 import java.io.OutputStream
@@ -30,20 +34,35 @@ class BackupWriter @Inject constructor(
     private val aggregateSettings: PlayAggregateSettings,
     private val recordingGate: HistoryRecordingGate,
     private val historyPreferences: HistoryPreferencesStore,
+    private val styleRepository: StyleRepository,
 ) {
 
+    /**
+     * D-85: the style is normalized and its derivation base validated as a
+     * shipped built-in **before** the sink is opened, so a refused style never
+     * truncates the user's chosen file.
+     */
     suspend fun writeBackup(
         sink: BackupDocumentSink,
         appVersionName: String,
-        styleProfileJson: String? = null,
-    ): BackupManifest = sink.open().use { writeBackup(it, appVersionName, styleProfileJson) }
+        style: BackupStylePayload? = null,
+    ): BackupManifest {
+        val prepared = prepareStyle(style)
+        return sink.open().use { writeBackup(it, appVersionName, prepared) }
+    }
 
     suspend fun writeBackup(
         output: OutputStream,
         appVersionName: String,
-        styleProfileJson: String? = null,
+        style: BackupStylePayload? = null,
+    ): BackupManifest = writeBackup(output, appVersionName, prepareStyle(style))
+
+    private suspend fun writeBackup(
+        output: OutputStream,
+        appVersionName: String,
+        style: PreparedStyle?,
     ): BackupManifest {
-        val snapshot = collectSnapshot(appVersionName, styleProfileJson)
+        val snapshot = collectSnapshot(appVersionName, style)
         ZipOutputStream(BufferedOutputStream(output)).use { zip ->
             for (entry in snapshot.entries) {
                 zip.putNextEntry(ZipEntry(entry.name))
@@ -54,7 +73,15 @@ class BackupWriter @Inject constructor(
         return snapshot.manifest
     }
 
-    suspend fun collectSnapshot(appVersionName: String, styleProfileJson: String? = null): BackupSnapshot {
+    suspend fun collectSnapshot(
+        appVersionName: String,
+        style: BackupStylePayload? = null,
+    ): BackupSnapshot = collectSnapshot(appVersionName, prepareStyle(style))
+
+    private suspend fun collectSnapshot(
+        appVersionName: String,
+        style: PreparedStyle?,
+    ): BackupSnapshot {
         recordingGate.awaitReady()
         aggregateSettings.awaitReady()
         val history = historyPreferences.current()
@@ -90,21 +117,48 @@ class BackupWriter @Inject constructor(
                     ),
                 ),
             )
-            if (styleProfileJson != null) {
-                entries += BackupEntry(BackupFormat.STYLE_ENTRY, styleProfileJson)
+            if (style != null) {
+                entries += BackupEntry(BackupFormat.STYLE_ENTRY, style.text)
             }
             val manifest = BackupManifest(
                 formatVersion = BackupFormat.FORMAT_VERSION,
                 appVersion = appVersionName,
                 createdAtMs = System.currentTimeMillis(),
                 providers = sections,
-                styleEntry = if (styleProfileJson != null) BackupFormat.STYLE_ENTRY else null,
+                styleEntry = if (style != null) BackupFormat.STYLE_ENTRY else null,
+                styleBaseId = style?.baseId,
             )
             BackupSnapshot(
                 manifest,
                 listOf(BackupEntry(BackupFormat.MANIFEST_ENTRY, manifestAdapter.toJson(manifest))) + entries,
             )
         }
+    }
+
+    private data class PreparedStyle(val text: String, val baseId: String?)
+
+    /**
+     * The typed-document rule (D-85): only `StyleWriter` output is stored, so a
+     * backup never carries arbitrary text, and the base must be a shipped
+     * built-in — a user file that shadows the id is not a valid base.
+     */
+    private fun prepareStyle(style: BackupStylePayload?): PreparedStyle? {
+        if (style == null) return null
+        val text = when (val written = StyleWriter.write(style.document)) {
+            is StyleWriteResult.Failed -> throw BackupStyleException(
+                "the style cannot be normalized: ${written.firstMessage}",
+            )
+
+            is StyleWriteResult.Written -> written.text
+        }
+        style.baseId?.let { baseId ->
+            if (styleRepository.readBuiltIn(baseId) !is StyleReadResult.Loaded) {
+                throw BackupStyleException(
+                    "the style derivation base '$baseId' is not a shipped built-in",
+                )
+            }
+        }
+        return PreparedStyle(text, style.baseId)
     }
 
     private fun SongEntity.carriesUserData(): Boolean =

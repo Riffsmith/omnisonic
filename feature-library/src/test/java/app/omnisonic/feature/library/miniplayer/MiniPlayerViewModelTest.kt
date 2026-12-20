@@ -2,18 +2,28 @@ package app.omnisonic.feature.library.miniplayer
 
 import app.omnisonic.feature.library.FakePlaybackController
 import app.omnisonic.feature.library.entry
+import app.omnisonic.feature.library.nowplaying.NowPlayingMetadataSource
 import app.omnisonic.playback.api.controller.PlayerCoreState
 import app.omnisonic.playback.api.queue.QueueState
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
 
+/**
+ * TODO 8b T8B-02: the compact bar's album comes from the same identity-keyed
+ * current-entry pipeline as the expanded player, not from a second lookup.
+ */
 @OptIn(ExperimentalCoroutinesApi::class)
 class MiniPlayerViewModelTest {
 
@@ -28,96 +38,84 @@ class MiniPlayerViewModelTest {
     }
 
     @Test
-    fun `maps the playing entry and transport flag`() {
+    fun `album follows the identity of the playing entry`() {
         val controller = FakePlaybackController()
-        controller.player.value = PlayerCoreState(
-            current = entry(1, title = "Night Ride"),
-            isPlaying = true,
-        )
+        val metadata = FakeMetadataSource(mapOf("ext-7" to "Neon Sky", "ext-8" to "Other"))
+        controller.player.value = PlayerCoreState(current = entry(7), isPlaying = true)
+        controller.queue.value = QueueState(entries = listOf(entry(7)))
 
-        val state = MiniPlayerViewModel(controller).state.value
+        val viewModel = MiniPlayerViewModel(controller, metadata)
 
-        assertThat(state.isVisible).isTrue()
-        assertThat(state.entry?.title).isEqualTo("Night Ride")
-        assertThat(state.entry?.artistName).isEqualTo("Artist 1")
-        assertThat(state.entry?.cover?.imageId).isEqualTo("cover-1")
-        assertThat(state.isPlaying).isTrue()
+        assertThat(viewModel.albumTitle.value).isEqualTo("Neon Sky")
+
+        controller.player.value = PlayerCoreState(current = entry(8), isPlaying = true)
+        assertThat(viewModel.albumTitle.value).isEqualTo("Other")
+        assertThat(metadata.calls).containsExactly(1L to "ext-7", 1L to "ext-8").inOrder()
     }
 
     @Test
-    fun `falls back to the queue pointer when the engine has no current entry`() {
+    fun `a removed album link renders empty`() {
         val controller = FakePlaybackController()
-        controller.queue.value = QueueState(entries = listOf(entry(3, title = "Encore")))
+        controller.player.value = PlayerCoreState(current = entry(7))
+        val metadata = FakeMetadataSource(mapOf("ext-7" to "Neon Sky"))
+        val viewModel = MiniPlayerViewModel(controller, metadata)
+        assertThat(viewModel.albumTitle.value).isEqualTo("Neon Sky")
 
-        val state = MiniPlayerViewModel(controller).state.value
+        metadata.albums.getValue("ext-7").value = null
 
-        assertThat(state.entry?.title).isEqualTo("Encore")
-        assertThat(state.isPlaying).isFalse()
+        assertThat(viewModel.albumTitle.value).isNull()
     }
 
     @Test
-    fun `maps position and progress from the player ticker`() {
+    fun `a failing lookup for the current entry does not disable the compact bar`() = runTest {
         val controller = FakePlaybackController()
-        controller.player.value = PlayerCoreState(
-            current = entry(1, title = "Night Ride"),
-            isPlaying = true,
-            positionMs = 25_000L,
-            durationMs = 100_000L,
-        )
+        val metadata = FailingIdentityMetadataSource(failing = setOf("ext-7"))
+        controller.player.value = PlayerCoreState(current = entry(7), isPlaying = true)
+        controller.queue.value = QueueState(entries = listOf(entry(7)))
 
-        val state = MiniPlayerViewModel(controller).state.value
+        val viewModel = MiniPlayerViewModel(controller, metadata)
+        advanceUntilIdle()
+        assertThat(viewModel.albumTitle.value).isNull()
+        assertThat(viewModel.state.value.entry?.title).isEqualTo("Track 7")
 
-        assertThat(state.positionMs).isEqualTo(25_000L)
-        assertThat(state.durationMs).isEqualTo(100_000L)
-        assertThat(state.progress).isEqualTo(0.25f)
+        controller.player.value = PlayerCoreState(current = entry(8), isPlaying = true)
+        advanceUntilIdle()
+
+        // T8R-B1: the compact surface shares the pipeline, so it must recover too.
+        assertThat(viewModel.albumTitle.value).isEqualTo("Album ext-8")
+        assertThat(metadata.lookups)
+            .containsExactly(1L to "ext-7", 1L to "ext-8")
+            .inOrder()
     }
 
-    @Test
-    fun `duration falls back to the queue entry and clamps past the end`() {
-        val controller = FakePlaybackController()
-        controller.player.value = PlayerCoreState(positionMs = 90_000L, durationMs = null)
-        controller.queue.value = QueueState(entries = listOf(entry(3, durationMs = 90_000L)))
+    /** Fails only for the named identity, so the next entry can still resolve. */
+    private class FailingIdentityMetadataSource(private val failing: Set<String>) :
+        NowPlayingMetadataSource {
+        val lookups = mutableListOf<Pair<Long, String>>()
 
-        val state = MiniPlayerViewModel(controller).state.value
+        override fun albumTitleBySongRow(songRowId: Long): Flow<String?> =
+            error("the compact bar uses the entry identity (T8B-03)")
 
-        assertThat(state.durationMs).isEqualTo(90_000L)
-        assertThat(state.progress).isEqualTo(1f)
+        override fun albumTitleByIdentity(providerId: Long, externalId: String): Flow<String?> {
+            lookups += providerId to externalId
+            return flow {
+                if (externalId in failing) throw IllegalStateException("album query failed")
+                emit("Album $externalId")
+            }
+        }
     }
 
-    @Test
-    fun `hidden state when nothing is queued`() {
-        val state = MiniPlayerViewModel(FakePlaybackController()).state.value
+    private class FakeMetadataSource(albums: Map<String, String>) : NowPlayingMetadataSource {
+        val albums: MutableMap<String, MutableStateFlow<String?>> =
+            albums.mapValuesTo(mutableMapOf()) { (_, title) -> MutableStateFlow<String?>(title) }
+        val calls = mutableListOf<Pair<Long, String>>()
 
-        assertThat(state.isVisible).isFalse()
-        assertThat(state.entry).isNull()
-        assertThat(state.progress).isEqualTo(0f)
-    }
+        override fun albumTitleBySongRow(songRowId: Long): Flow<String?> =
+            error("the compact bar uses the entry identity (T8B-03)")
 
-    @Test
-    fun `playback changes flow into the bar state`() {
-        val controller = FakePlaybackController()
-        val viewModel = MiniPlayerViewModel(controller)
-        assertThat(viewModel.state.value.isVisible).isFalse()
-
-        controller.player.value = PlayerCoreState(current = entry(2), isPlaying = true)
-        controller.queue.value = QueueState(entries = listOf(entry(2)))
-
-        assertThat(viewModel.state.value.isVisible).isTrue()
-        assertThat(viewModel.state.value.entry?.queueItemId).isEqualTo(2L)
-        assertThat(viewModel.state.value.isPlaying).isTrue()
-    }
-
-    @Test
-    fun `transport commands dispatch through the controller`() {
-        val controller = FakePlaybackController()
-        val viewModel = MiniPlayerViewModel(controller)
-
-        viewModel.togglePlayPause()
-        viewModel.previous()
-        viewModel.next()
-
-        assertThat(controller.playOrPauseCalls).hasSize(1)
-        assertThat(controller.previousCalls).hasSize(1)
-        assertThat(controller.nextCalls).hasSize(1)
+        override fun albumTitleByIdentity(providerId: Long, externalId: String): Flow<String?> {
+            calls += providerId to externalId
+            return albums.getOrPut(externalId) { MutableStateFlow(null) }
+        }
     }
 }

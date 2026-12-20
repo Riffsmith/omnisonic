@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -95,89 +96,115 @@ fun StyleEditorStylesScreen(
 ) {
     val tokens = OmnisonicTheme.tokens
     val spacing = tokens.spacing
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = spacing.md),
-        verticalArrangement = Arrangement.spacedBy(spacing.xxs),
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        modifier = modifier.fillMaxSize(),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(R.string.provider_setup_back),
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = spacing.md),
+            verticalArrangement = Arrangement.spacedBy(spacing.xxs),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.provider_setup_back),
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.style_editor_area_styles),
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { heading() },
                 )
             }
-            Text(
-                text = stringResource(R.string.style_editor_area_styles),
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        ActiveStyleCard(state = state)
-        if (state.entries.isEmpty()) {
-            Text(
-                text = stringResource(R.string.style_editor_styles_empty),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = spacing.sm),
-            )
-        }
-        state.entries.forEach { entry ->
-            when (entry.kind) {
-                StyleEditorEntryKind.VALID -> StyleRow(
-                    entry = entry,
-                    active = entry.id == state.activeId,
-                    pending = entry.id == state.pendingStyleId,
-                    commandPending = entry.id == state.pendingCommandId,
-                    onPick = onPick,
-                    onDuplicate = onDuplicate,
-                    onRename = onBeginRename,
-                    onDelete = onBeginDelete,
-                )
-
-                StyleEditorEntryKind.DAMAGED -> DamagedRow(
-                    entry = entry,
-                    commandPending = entry.id == state.pendingCommandId,
-                    onExportRaw = onExportRaw,
-                    onResetDamaged = onResetDamaged,
-                    onDelete = onBeginDelete,
+            ActiveStyleCard(state = state)
+            if (state.entries.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.style_editor_styles_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = spacing.sm),
                 )
             }
-        }
-        state.rawExport?.let { export ->
-            RawExportCard(export = export, onDismiss = onDismissRawExport)
-        }
-        state.failure?.let { failure ->
-            SwitchFailure(failure = failure, entries = state.entries)
-        }
-        state.commandFailure?.let { failure ->
-            when (failure.kind) {
-                StyleEditorCommandKind.DUPLICATE ->
-                    DuplicateFailure(failure = failure, entries = state.entries)
+            state.entries.forEach { entry ->
+                when (entry.kind) {
+                    StyleEditorEntryKind.VALID -> StyleRow(
+                        entry = entry,
+                        active = entry.id == state.activeId,
+                        pending = entry.id == state.pendingStyleId,
+                        commandPending = entry.id == state.pendingCommandId,
+                        onPick = onPick,
+                        onDuplicate = onDuplicate,
+                        onRename = onBeginRename,
+                        onDelete = onBeginDelete,
+                    )
 
-                StyleEditorCommandKind.DELETE,
-                StyleEditorCommandKind.RECOVERY_DELETE,
-                -> RemoveFailure(
-                    failure = failure,
-                    entries = state.entries,
-                    messageRes = R.string.style_editor_styles_delete_failure,
-                )
+                    StyleEditorEntryKind.DAMAGED -> DamagedRow(
+                        entry = entry,
+                        commandPending = entry.id == state.pendingCommandId,
+                        onExportRaw = onExportRaw,
+                        onResetDamaged = onResetDamaged,
+                        onDelete = onBeginDelete,
+                    )
+                }
+            }
+            state.rawExport?.let { export ->
+                RawExportCard(export = export, onDismiss = onDismissRawExport)
+            }
+            state.failure?.let { failure ->
+                SwitchFailure(failure = failure, entries = state.entries)
+            }
+            state.commandFailure?.let { failure ->
+                when (failure.kind) {
+                    StyleEditorCommandKind.DUPLICATE ->
+                        DuplicateFailure(failure = failure, entries = state.entries)
 
-                StyleEditorCommandKind.RECOVERY_RESET -> RemoveFailure(
-                    failure = failure,
-                    entries = state.entries,
-                    messageRes = R.string.style_editor_styles_reset_failure,
-                )
+                    StyleEditorCommandKind.DELETE,
+                    StyleEditorCommandKind.RECOVERY_DELETE,
+                    -> RemoveFailure(
+                        failure = failure,
+                        entries = state.entries,
+                        messageRes = R.string.style_editor_styles_delete_failure,
+                    )
 
-                StyleEditorCommandKind.RECOVERY_EXPORT -> RemoveFailure(
-                    failure = failure,
-                    entries = state.entries,
-                    messageRes = R.string.style_editor_styles_export_failure,
-                )
+                    StyleEditorCommandKind.RECOVERY_RESET -> RemoveFailure(
+                        failure = failure,
+                        entries = state.entries,
+                        messageRes = R.string.style_editor_styles_reset_failure,
+                    )
 
-                StyleEditorCommandKind.RENAME -> Unit
+                    StyleEditorCommandKind.RECOVERY_EXPORT -> RemoveFailure(
+                        failure = failure,
+                        entries = state.entries,
+                        messageRes = R.string.style_editor_styles_export_failure,
+                    )
+
+                    StyleEditorCommandKind.RENAME -> Unit
+
+                    // Reset all, the Appearance screen reset and the TODO 8b
+                    // template insert surface on their own screens, never on
+                    // the Styles list.
+                    StyleEditorCommandKind.RESET_ALL,
+                    StyleEditorCommandKind.RESET_SCREEN,
+                    StyleEditorCommandKind.INSERT_TEMPLATE,
+                    StyleEditorCommandKind.MOVE_BLOCK,
+                    StyleEditorCommandKind.SET_BLOCK_VISIBLE,
+                    StyleEditorCommandKind.INSERT_BLOCK,
+                    StyleEditorCommandKind.RESET_BLOCK,
+                    StyleEditorCommandKind.RESET_BUTTON,
+                    // The Home and Library row commands surface inside their own
+                    // areas (TODO 7c), never on the Styles list.
+                    StyleEditorCommandKind.MOVE_SECTION,
+                    StyleEditorCommandKind.SET_SECTION_VISIBLE,
+                    StyleEditorCommandKind.SET_LIBRARY_COLUMNS,
+                    -> Unit
+                }
             }
         }
     }
@@ -533,7 +560,13 @@ private fun DuplicateFailure(
             color = MaterialTheme.colorScheme.error,
         )
         Text(
-            text = stringResource(R.string.style_editor_styles_duplicate_failure_kept),
+            text = stringResource(
+                if (failure.partial) {
+                    R.string.style_editor_styles_duplicate_failure_partial
+                } else {
+                    R.string.style_editor_styles_duplicate_failure_kept
+                },
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

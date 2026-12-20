@@ -6,10 +6,12 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import app.omnisonic.core.data.db.HomeSongRow
 import app.omnisonic.core.data.db.ProfileScope
 import app.omnisonic.core.data.db.entity.SongEntity
 import app.omnisonic.core.data.json.JsonText
 import app.omnisonic.core.data.search.SearchQuery
+import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface SongDao {
@@ -243,11 +245,65 @@ interface SongDao {
     @Query("SELECT * FROM songs WHERE providerId = :providerId ORDER BY id")
     suspend fun selectByProvider(providerId: Long): List<SongEntity>
 
+    /**
+     * Home Favorites (D-111): favorited songs by `favoriteAt` with nulls last,
+     * then id descending. SQLite on Android 10 has no `NULLS LAST`, so the
+     * null group is ordered first in its own leading expression.
+     */
+    @Query(
+        """
+        SELECT songs.providerId AS providerId,
+            songs.externalId AS externalId,
+            songs.id AS songRowId,
+            songs.title AS title,
+            songs.displayArtist AS displayArtist,
+            albums.title AS albumTitle,
+            songs.imagePath AS imagePath,
+            NULL AS eventId,
+            NULL AS playedAtMs,
+            songs.favoriteAt AS favoriteAt
+        FROM songs
+        LEFT JOIN albums ON albums.id = songs.albumId
+        WHERE songs.isFavorite = 1
+            AND instr(',' || :excludedProviderIdsCsv || ',', ',' || songs.providerId || ',') = 0
+        ORDER BY (songs.favoriteAt IS NULL) ASC, songs.favoriteAt DESC, songs.id DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun homeFavoriteSongsRaw(excludedProviderIdsCsv: String, limit: Int): List<HomeSongRow>
+
+    suspend fun homeFavoriteSongs(scope: ProfileScope, limit: Int): List<HomeSongRow> =
+        homeFavoriteSongsRaw(scope.excludedProviderIds.joinToString(","), limit)
+
     @Query("SELECT * FROM songs WHERE id = :id")
     suspend fun selectById(id: Long): SongEntity?
 
     @Query("SELECT * FROM songs WHERE providerId = :providerId AND externalId = :externalId")
     suspend fun selectByProviderAndExternal(providerId: Long, externalId: String): SongEntity?
+
+    /**
+     * TODO 8b (F-21): the album title of one song through the songs→albums
+     * link. LEFT JOIN so a song without a linked album row emits null instead
+     * of dropping the emission; a missing song row also emits null.
+     */
+    @Query(
+        """
+        SELECT albums.title FROM songs
+        LEFT JOIN albums ON albums.id = songs.albumId
+        WHERE songs.id = :songRowId
+        """,
+    )
+    fun observeAlbumTitleBySongRow(songRowId: Long): Flow<String?>
+
+    /** Same link keyed by the song's server identity instead of its row id. */
+    @Query(
+        """
+        SELECT albums.title FROM songs
+        LEFT JOIN albums ON albums.id = songs.albumId
+        WHERE songs.providerId = :providerId AND songs.externalId = :externalId
+        """,
+    )
+    fun observeAlbumTitleByIdentity(providerId: Long, externalId: String): Flow<String?>
 
     @Query("SELECT * FROM songs WHERE providerId = :providerId AND filePath = :filePath")
     suspend fun selectByProviderAndFilePath(providerId: Long, filePath: String): SongEntity?

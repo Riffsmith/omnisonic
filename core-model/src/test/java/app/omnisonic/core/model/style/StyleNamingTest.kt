@@ -23,6 +23,7 @@ class StyleNamingTest {
         "StyleTextBlock",
         "StyleControlButton",
         "NowPlayingBlock",
+        "StyleTopBar",
         "StyleProgress",
         "StyleBackdrop",
         "StyleSolidBackdropLayer",

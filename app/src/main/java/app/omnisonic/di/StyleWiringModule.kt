@@ -11,6 +11,7 @@ import app.omnisonic.core.data.style.StyleProfileState
 import app.omnisonic.core.data.style.StyleProfileStore
 import app.omnisonic.core.data.style.StyleRepository
 import app.omnisonic.core.model.log.OmnisonicLogger
+import app.omnisonic.style.ColorEnvironment
 import app.omnisonic.style.ObservableStyleTokenSource
 import app.omnisonic.style.ProfileStyleTokenSource
 import app.omnisonic.style.StyleTokenSource
@@ -22,6 +23,7 @@ import dagger.hilt.components.SingletonComponent
 import java.io.File
 import java.io.IOException
 import javax.inject.Singleton
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 /**
@@ -108,7 +110,10 @@ object StyleWiringModule {
      */
     @Provides
     @Singleton
-    fun profileStyleTokenSource(store: StyleProfileStore): ProfileStyleTokenSource =
+    fun profileStyleTokenSource(
+        store: StyleProfileStore,
+        environment: Flow<ColorEnvironment>,
+    ): ProfileStyleTokenSource =
         ProfileStyleTokenSource(
             activeDocument = store.activeProfile.map { state ->
                 when (state) {
@@ -116,7 +121,21 @@ object StyleWiringModule {
                     is StyleProfileState.Unavailable -> null
                 }
             },
+            environment = environment,
         )
+
+    /**
+     * The host colour environment (D-88/D-119): API level, system light/dark and,
+     * from API 31, the platform dynamic schemes. `:style` consumes it as a value.
+     */
+    @Provides
+    @Singleton
+    fun systemColorEnvironment(@ApplicationContext context: Context): SystemColorEnvironment =
+        SystemColorEnvironment(context.applicationContext)
+
+    @Provides
+    @Singleton
+    fun colorEnvironmentFlow(source: SystemColorEnvironment): Flow<ColorEnvironment> = source.flow
 
     @Provides
     @Singleton

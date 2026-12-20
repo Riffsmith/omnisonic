@@ -12,6 +12,13 @@ import app.omnisonic.core.data.db.entity.SongEntity
 import app.omnisonic.core.data.history.HistoryPreferencesStore
 import app.omnisonic.core.data.history.HistoryRecordingGate
 import app.omnisonic.core.data.json.OmnisonicJson
+import app.omnisonic.core.data.style.StyleAssetSource
+import app.omnisonic.core.data.style.StyleRepository
+import app.omnisonic.core.model.log.LogSink
+import app.omnisonic.core.model.log.OmnisonicLogger
+import app.omnisonic.core.model.style.StyleDocument
+import app.omnisonic.core.model.style.StyleWriteResult
+import app.omnisonic.core.model.style.StyleWriter
 import com.google.common.truth.Truth.assertThat
 import com.squareup.moshi.Types
 import io.mockk.every
@@ -19,6 +26,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Test
@@ -39,11 +47,28 @@ class BackupRestorerTest : DatabaseTestBase() {
     )
     private val settingsAdapter = OmnisonicJson.moshi.adapter(BackupSettingsSnapshot::class.java)
 
+    private class MapStyleAssets(private val contents: Map<String, String>) : StyleAssetSource {
+
+        override fun names(): List<String> = contents.keys.toList()
+
+        override fun read(name: String): String? = contents[name]
+    }
+
+    private val baseDocument = StyleDocument(id = "base", name = "Base")
+
+    private fun styleRepository(): StyleRepository = StyleRepository(
+        stylesDir = File(appContext.cacheDir, "style-restorer-test"),
+        assets = MapStyleAssets(
+            mapOf("base.json" to (StyleWriter.write(baseDocument) as StyleWriteResult.Written).text),
+        ),
+        logger = OmnisonicLogger(LogSink { _, _, _, _ -> }),
+    )
+
     private fun restorer(
         settings: PlayAggregateSettings = PlayAggregateSettings(),
         gate: HistoryRecordingGate = HistoryRecordingGate(),
         history: HistoryPreferencesStore = HistoryPreferencesStore.inMemory(),
-    ) = BackupRestorer(db, settings, gate, history)
+    ) = BackupRestorer(db, settings, gate, history, styleRepository())
 
     private suspend fun expectRestoreFailure(
         bytes: ByteArray,
@@ -73,6 +98,7 @@ class BackupRestorerTest : DatabaseTestBase() {
         providers: List<ProviderBackupSection> = emptyList(),
         settingsEntry: String = BackupFormat.SETTINGS_ENTRY,
         styleEntry: String? = null,
+        styleBaseId: String? = null,
     ): String = manifestAdapter.toJson(
         BackupManifest(
             formatVersion = formatVersion,
@@ -81,6 +107,7 @@ class BackupRestorerTest : DatabaseTestBase() {
             providers = providers,
             settingsEntry = settingsEntry,
             styleEntry = styleEntry,
+            styleBaseId = styleBaseId,
         ),
     )
 
@@ -138,6 +165,7 @@ class BackupRestorerTest : DatabaseTestBase() {
         events: List<PlayEventRecord> = emptyList(),
         settings: String = settingsJson(),
         style: String? = null,
+        styleBaseId: String? = null,
         formatVersion: Int = BackupFormat.FORMAT_VERSION,
     ): ByteArray {
         val entries = mutableListOf<Pair<String, String>>()
@@ -145,6 +173,7 @@ class BackupRestorerTest : DatabaseTestBase() {
             formatVersion = formatVersion,
             providers = listOf(section(providerId, name, userData.size, events.size)),
             styleEntry = if (style != null) BackupFormat.STYLE_ENTRY else null,
+            styleBaseId = styleBaseId,
         )
         entries += BackupFormat.userDataEntry(providerId) to songListAdapter.toJson(userData)
         entries += BackupFormat.eventsEntry(providerId) to eventListAdapter.toJson(events)
@@ -536,7 +565,8 @@ class BackupRestorerTest : DatabaseTestBase() {
         val gate = HistoryRecordingGate()
         gate.setPaused(2, true)
         val history = HistoryPreferencesStore.inMemory()
-        val style = """{"accent":"#123456"}"""
+        val styleDocument = StyleDocument(id = "mine", name = "Mine")
+        val style = (StyleWriter.write(styleDocument) as StyleWriteResult.Written).text
         val backup = validZip(
             settings = settingsJson(
                 rule = "SUM",
@@ -546,6 +576,7 @@ class BackupRestorerTest : DatabaseTestBase() {
                 resumeMin = 45_000,
             ),
             style = style,
+            styleBaseId = "base",
         )
 
         val result = restorer(settings, gate, history)
@@ -553,11 +584,49 @@ class BackupRestorerTest : DatabaseTestBase() {
 
         assertThat(result.settingsApplied).isTrue()
         assertThat(result.styleProfileJson).isEqualTo(style)
+        assertThat(result.styleBaseId).isEqualTo("base")
         assertThat(settings.options().albumCountRule).isEqualTo(AlbumCountRule.SUM)
         assertThat(settings.options().includeSupportingArtists).isTrue()
         assertThat(gate.pausedProviders.value).containsExactly(1L)
         assertThat(history.current().playThresholdPercent).isEqualTo(75)
         assertThat(history.current().resumeMinPositionMs).isEqualTo(45_000L)
+    }
+
+    @Test
+    fun `an invalid style entry rejects the restore before any write`() = runDbTest {
+        seedLocalState()
+        val backup = validZip(style = """{"accent":"#123456"}""")
+
+        val e = expectRestoreFailure(backup)
+
+        assertThat(e).isInstanceOf(MalformedEntry::class.java)
+        assertThat(e.message).contains(BackupFormat.STYLE_ENTRY)
+        assertNoWrites()
+    }
+
+    @Test
+    fun `a style base that is not a shipped built-in rejects the restore before any write`() = runDbTest {
+        seedLocalState()
+        val style = (StyleWriter.write(StyleDocument(id = "mine", name = "Mine")) as StyleWriteResult.Written).text
+        val backup = validZip(style = style, styleBaseId = "ghost-base")
+
+        val e = expectRestoreFailure(backup)
+
+        assertThat(e).isInstanceOf(MalformedEntry::class.java)
+        assertThat(e.message).contains("ghost-base")
+        assertNoWrites()
+    }
+
+    @Test
+    fun `a style entry with no recorded base parses without assigning one`() = runDbTest {
+        newProvider(id = 1, name = "Server one")
+        val style = (StyleWriter.write(StyleDocument(id = "mine", name = "Mine")) as StyleWriteResult.Written).text
+        val backup = validZip(style = style)
+
+        val parsed = restorer().readBackup(ByteArrayInputStream(backup))
+
+        assertThat(parsed.styleProfileJson).isEqualTo(style)
+        assertThat(parsed.styleBaseId).isNull()
     }
 
     @Test
@@ -645,9 +714,11 @@ class BackupRestorerTest : DatabaseTestBase() {
         settings.update(PlayAggregateSettings.Options(albumCountRule = AlbumCountRule.SUM, includeSupportingArtists = true))
         val gate = HistoryRecordingGate()
         gate.setPaused(1, true)
-        val style = """{"accent":"#aabbcc"}"""
+        val styleDocument = StyleDocument(id = "mine", name = "Mine")
+        val styleText = (StyleWriter.write(styleDocument) as StyleWriteResult.Written).text
         val out = ByteArrayOutputStream()
-        BackupWriter(db, settings, gate, HistoryPreferencesStore.inMemory()).writeBackup(out, "1.2.3", style)
+        BackupWriter(db, settings, gate, HistoryPreferencesStore.inMemory(), styleRepository())
+            .writeBackup(out, "1.2.3", BackupStylePayload(styleDocument, baseId = "base"))
         val bytes = out.toByteArray()
 
         val fresh = OmnisonicDatabaseFactory(appContext).openInMemory()
@@ -674,10 +745,13 @@ class BackupRestorerTest : DatabaseTestBase() {
                 PlayAggregateSettings(),
                 HistoryRecordingGate(),
                 HistoryPreferencesStore.inMemory(),
+                styleRepository(),
             )
             val parsed = freshRestorer.readBackup(ByteArrayInputStream(bytes))
             assertThat(parsed.manifest.appVersion).isEqualTo("1.2.3")
-            assertThat(parsed.styleProfileJson).isEqualTo(style)
+            assertThat(parsed.styleProfileJson).isEqualTo(styleText)
+            assertThat(parsed.styleBaseId).isEqualTo("base")
+            assertThat(parsed.styleDocument?.id).isEqualTo("mine")
 
             val result = freshRestorer.restore(parsed, RestoreMode.REPLACE)
 

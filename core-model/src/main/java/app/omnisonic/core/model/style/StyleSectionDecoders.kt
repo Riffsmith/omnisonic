@@ -36,9 +36,10 @@ private val pagesKeys = setOf("albums", "artists", "genres", "songs", "playlists
 private val listLayoutKeys = setOf("columns", "spacingDp")
 private val orientationPairKeys = setOf("portrait", "landscape")
 private val nowPlayingKeys = setOf("compact", "expanded", "background")
-private val playerKeys = setOf("blocks", "buttons", "text", "progress")
+private val playerKeys = setOf("blocks", "buttons", "text", "progress", "topBar")
 private val blockKeys = setOf("kind", "visible")
 private val buttonKeys = setOf("action", "style", "size")
+private val topBarKeys = setOf("text")
 private val textBlocksKeys = setOf("title", "subtitle")
 private val textBlockKeys = setOf("template", "alignment", "maxLines")
 private val progressKeys = setOf("appearance", "heightDp", "showRemainingTime")
@@ -145,11 +146,26 @@ internal fun decodeStyleHome(path: String, node: Map<String, Any?>, issues: Styl
     val defaults = StyleHome()
     issues.unknownKeys(path, node, homeKeys)
     val sections = issues.optionalField(path, node, "sections", defaults.sections) { valuePath, value ->
-        issues.jsonArray(valuePath, value)?.mapIndexed { index, entry ->
+        val entries = issues.jsonArray(valuePath, value)?.mapIndexed { index, entry ->
             val entryPath = styleIndexPath(valuePath, index)
             issues.jsonObject(entryPath, entry)?.let { decodeHomeSectionEntry(entryPath, it, issues) }
                 ?: HomeSectionEntry()
+        }.orEmpty()
+        // The section kind is the stable lazy key of the resolved Home layout
+        // (TODO 7a), so a duplicate rejects with its indexed path instead of
+        // reaching composition as two equal keys (F-19; the D-64/D-68 contract
+        // has no warn-and-drop exception for Home either).
+        val firstIndexOfKind = mutableMapOf<HomeSection, Int>()
+        entries.forEachIndexed { index, entry ->
+            val first = firstIndexOfKind.putIfAbsent(entry.section, index)
+            if (first != null) {
+                issues.error(
+                    styleIndexPath(valuePath, index),
+                    "duplicate home section '${entry.section.name}'; each section appears at most once (first at [$first])",
+                )
+            }
         }
+        entries
     }
     return StyleHome(sections = sections)
 }
@@ -274,6 +290,7 @@ private fun decodeCompactPlayer(
         buttons = decodeButtons(path, node, defaults.buttons, issues),
         text = decodeTextBlocks(path, node, defaults.text, issues),
         progress = decodeProgress(path, node, defaults.progress, issues),
+        topBar = decodeTopBar(path, node, defaults.topBar, issues),
     )
 }
 
@@ -289,6 +306,7 @@ private fun decodeExpandedPlayer(
         buttons = decodeButtons(path, node, defaults.buttons, issues),
         text = decodeTextBlocks(path, node, defaults.text, issues),
         progress = decodeProgress(path, node, defaults.progress, issues),
+        topBar = decodeTopBar(path, node, defaults.topBar, issues),
     )
 }
 
@@ -297,11 +315,29 @@ private fun decodeBlocks(
     node: Map<String, Any?>,
     fallback: List<NowPlayingBlock>,
     issues: StyleIssues,
-): List<NowPlayingBlock> = issues.optionalField(path, node, "blocks", fallback) { valuePath, value ->
-    issues.jsonArray(valuePath, value)?.mapIndexed { index, entry ->
-        val entryPath = styleIndexPath(valuePath, index)
-        issues.jsonObject(entryPath, entry)?.let { decodeBlock(entryPath, it, issues) } ?: NowPlayingBlock()
+): List<NowPlayingBlock> {
+    if (!node.containsKey("blocks")) return fallback
+    val blocksPath = stylePath(path, "blocks")
+    val raw = issues.jsonArray(blocksPath, node["blocks"]) ?: return fallback
+    val blocks = raw.mapIndexed { index, entry ->
+        val entryPath = styleIndexPath(blocksPath, index)
+        issues.jsonObject(entryPath, entry)?.let { decodeBlock(entryPath, it, issues) }
     }
+    // Block kinds are the stable keys of the resolved layout (D-110), so a
+    // duplicate kind rejects with its indexed path instead of warn-and-drop
+    // (F-19; the D-64/D-68 contract has no exception here).
+    val firstIndexOfKind = mutableMapOf<NowPlayingBlockKind, Int>()
+    blocks.forEachIndexed { index, block ->
+        if (block == null) return@forEachIndexed
+        val first = firstIndexOfKind.putIfAbsent(block.kind, index)
+        if (first != null) {
+            issues.error(
+                styleIndexPath(blocksPath, index),
+                "duplicate block kind '${block.kind.name}'; each kind appears at most once (first at [$first])",
+            )
+        }
+    }
+    return blocks.filterNotNull()
 }
 
 private fun decodeBlock(path: String, node: Map<String, Any?>, issues: StyleIssues): NowPlayingBlock {
@@ -359,6 +395,32 @@ private fun decodeTextBlocks(
     val textPath = stylePath(path, "text")
     if (!node.containsKey("text")) return fallback
     val textNode = issues.jsonObject(textPath, node["text"]) ?: return fallback
+    return decodeTextBlocksNode(textPath, textNode, fallback, issues)
+}
+
+private fun decodeTopBar(
+    path: String,
+    node: Map<String, Any?>,
+    fallback: StyleTopBar,
+    issues: StyleIssues,
+): StyleTopBar {
+    val topBarPath = stylePath(path, "topBar")
+    if (!node.containsKey("topBar")) return fallback
+    val topBarNode = issues.jsonObject(topBarPath, node["topBar"]) ?: return fallback
+    issues.unknownKeys(topBarPath, topBarNode, topBarKeys)
+    return StyleTopBar(
+        text = issues.optionalField(topBarPath, topBarNode, "text", fallback.text) { valuePath, value ->
+            issues.jsonObject(valuePath, value)?.let { decodeTextBlocksNode(valuePath, it, fallback.text, issues) }
+        },
+    )
+}
+
+private fun decodeTextBlocksNode(
+    textPath: String,
+    textNode: Map<String, Any?>,
+    fallback: StyleTextBlocks,
+    issues: StyleIssues,
+): StyleTextBlocks {
     issues.unknownKeys(textPath, textNode, textBlocksKeys)
     return StyleTextBlocks(
         title = issues.optionalField(textPath, textNode, "title", fallback.title) { valuePath, value ->
@@ -378,8 +440,12 @@ private fun decodeTextBlock(
 ): StyleTextBlock {
     issues.unknownKeys(path, node, textBlockKeys)
     return StyleTextBlock(
+        // TODO 8b: the template grammar validates at decode, so write, import
+        // and restore inherit the rejection via re-decode.
         template = issues.optionalField(path, node, "template", defaults.template) { valuePath, value ->
-            issues.jsonString(valuePath, value)
+            issues.jsonString(valuePath, value)?.also { template ->
+                StyleTemplate.validate(valuePath, template, issues)
+            }
         },
         alignment = issues.optionalField(path, node, "alignment", defaults.alignment) { valuePath, value ->
             issues.jsonEnum(valuePath, value, TextAlignment.entries)

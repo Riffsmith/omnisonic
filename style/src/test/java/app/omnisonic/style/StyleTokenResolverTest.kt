@@ -1,5 +1,6 @@
 package app.omnisonic.style
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import app.omnisonic.core.model.style.BackdropAnchor
 import app.omnisonic.core.model.style.BackdropBlendMode
@@ -10,6 +11,7 @@ import app.omnisonic.core.model.style.BackdropLayerKind
 import app.omnisonic.core.model.style.CornerRoundness
 import app.omnisonic.core.model.style.ColorContrast
 import app.omnisonic.core.model.style.ColorPalette
+import app.omnisonic.core.model.style.OrientationPair
 import app.omnisonic.core.model.style.ColorSource
 import app.omnisonic.core.model.style.DarkMode
 import app.omnisonic.core.model.style.ProgressiveBlur
@@ -91,24 +93,27 @@ class StyleTokenResolverTest {
 
     @Test
     fun libraryAndTabletBuiltinsResolveToTheirGridAndCornerValues() {
-        val compact = resolvedAsset("builtin-compact-list").layout
-        assertThat(compact.gridColumnsPortrait).isEqualTo(4)
-        assertThat(compact.gridColumnsLandscape).isEqualTo(6)
-        assertThat(compact.gridSpacing).isEqualTo(4.dp)
+        val compact = resolvedAsset("builtin-compact-list").library.albums
+        assertThat(compact.portrait.columns).isEqualTo(4)
+        assertThat(compact.landscape.columns).isEqualTo(6)
+        assertThat(compact.portrait.spacing).isEqualTo(4.dp)
+        assertThat(compact.landscape.spacing).isEqualTo(6.dp)
         assertThat(resolvedAsset("builtin-compact-list").shapes.cornerScale)
             .isEqualTo(CornerScale.DEFAULT)
 
-        val large = resolvedAsset("builtin-large-cover").layout
-        assertThat(large.gridColumnsPortrait).isEqualTo(2)
-        assertThat(large.gridColumnsLandscape).isEqualTo(3)
-        assertThat(large.gridSpacing).isEqualTo(12.dp)
+        val large = resolvedAsset("builtin-large-cover").library.albums
+        assertThat(large.portrait.columns).isEqualTo(2)
+        assertThat(large.landscape.columns).isEqualTo(3)
+        assertThat(large.portrait.spacing).isEqualTo(12.dp)
+        assertThat(large.landscape.spacing).isEqualTo(16.dp)
 
-        val tablet = resolvedAsset("builtin-tablet-wide")
-        assertThat(tablet.layout.gridColumnsPortrait).isEqualTo(5)
-        assertThat(tablet.layout.gridColumnsLandscape).isEqualTo(8)
-        assertThat(tablet.layout.gridSpacing).isEqualTo(12.dp)
-        assertThat(tablet.shapes.cornerScale).isEqualTo(CornerScale.LARGE)
-        assertThat(tablet.shapes.extraLarge).isEqualTo(42.dp)
+        val tabletTokens = resolvedAsset("builtin-tablet-wide")
+        val tablet = tabletTokens.library.albums
+        assertThat(tablet.portrait.columns).isEqualTo(5)
+        assertThat(tablet.landscape.columns).isEqualTo(8)
+        assertThat(tablet.portrait.spacing).isEqualTo(12.dp)
+        assertThat(tabletTokens.shapes.cornerScale).isEqualTo(CornerScale.LARGE)
+        assertThat(tabletTokens.shapes.extraLarge).isEqualTo(42.dp)
     }
 
     @Test
@@ -134,12 +139,19 @@ class StyleTokenResolverTest {
     }
 
     @Test
-    fun nowPlayingBuiltinsWhoseDistinctionIsNotTokenisedKeepTheBaseTokens() {
-        // Minimal Player's and Queue Player's distinguishing values are now-playing
-        // block/button/progress composition, which v1 has no token group for (TODO 8).
-        assertThat(resolvedAsset("builtin-player-minimal")).isEqualTo(DefaultStyleTokens)
-        assertThat(resolvedAsset("builtin-player-queue")).isEqualTo(DefaultStyleTokens)
-        assertThat(resolvedAsset("builtin-player-artwork")).isNotEqualTo(DefaultStyleTokens)
+    fun nowPlayingBuiltinsResolveTheirDistinctNowPlayingLayouts() {
+        // TODO 8a: the now-playing composition rides in StyleTokens.nowPlaying, so the
+        // player builtins no longer collapse onto the base tokens; minimal/queue differ
+        // from the base only in that group, artwork additionally in the backdrop stack.
+        val base = DefaultStyleTokens
+        for (id in listOf("builtin-player-minimal", "builtin-player-queue")) {
+            val resolved = resolvedAsset(id)
+            assertThat(resolved.nowPlaying).isNotEqualTo(base.nowPlaying)
+            assertThat(resolved.copy(nowPlaying = base.nowPlaying)).isEqualTo(base)
+        }
+        val artwork = resolvedAsset("builtin-player-artwork")
+        assertThat(artwork.nowPlaying).isNotEqualTo(base.nowPlaying)
+        assertThat(artwork.copy(nowPlaying = base.nowPlaying).effects).isNotEqualTo(base.effects)
     }
 
     @Test
@@ -252,40 +264,38 @@ class StyleTokenResolverTest {
     }
 
     @Test
-    fun pagesAndCompactProgressDriveLayoutWhileOtherListsStayUntokenised() {
+    fun pagesAndCompactProgressDriveTheirResolvedGroups() {
         val base = defaultDocument()
         val pages = base.pages.copy(
             albums = base.pages.albums.copy(
-                columns = app.omnisonic.core.model.style.OrientationPair(portrait = 7, landscape = 9),
-                spacingDp = app.omnisonic.core.model.style.OrientationPair(portrait = 5f, landscape = 20f),
+                columns = OrientationPair(portrait = 7, landscape = 9),
+                spacingDp = OrientationPair(portrait = 5f, landscape = 20f),
             ),
             playlists = base.pages.playlists.copy(
-                columns = app.omnisonic.core.model.style.OrientationPair(portrait = 2, landscape = 2),
+                columns = OrientationPair(portrait = 2, landscape = 2),
             ),
         )
         val compact = base.nowPlaying.compact.copy(
             progress = base.nowPlaying.compact.progress.copy(heightDp = 6f),
         )
-        val layout = StyleTokenResolver.resolve(
+        val resolved = StyleTokenResolver.resolve(
             base.copy(pages = pages, nowPlaying = base.nowPlaying.copy(compact = compact)),
-        ).layout
+        )
 
-        assertThat(layout.gridColumnsPortrait).isEqualTo(7)
-        assertThat(layout.gridColumnsLandscape).isEqualTo(9)
-        assertThat(layout.gridSpacing).isEqualTo(5.dp)
-        assertThat(layout.gridColumnsFor(isLandscape = true)).isEqualTo(9)
-        assertThat(layout.miniPlayerProgressHeight).isEqualTo(6.dp)
+        val albums = resolved.library.albums
+        assertThat(albums.portrait.columns).isEqualTo(7)
+        assertThat(albums.landscape.columns).isEqualTo(9)
+        assertThat(albums.portrait.spacing).isEqualTo(5.dp)
+        assertThat(albums.landscape.spacing).isEqualTo(20.dp)
+        assertThat(resolved.library.playlists.portrait.columns).isEqualTo(2)
+        assertThat(resolved.library.artists).isEqualTo(DefaultStyleTokens.library.artists)
+        assertThat(resolved.layout.miniPlayerProgressHeight).isEqualTo(6.dp)
 
-        val playlistsOnly = StyleTokenResolver.resolve(
-            base.copy(
-                pages = base.pages.copy(
-                    playlists = base.pages.playlists.copy(
-                        columns = app.omnisonic.core.model.style.OrientationPair(portrait = 2, landscape = 2),
-                    ),
-                ),
-            ),
-        ).layout
-        assertThat(playlistsOnly).isEqualTo(DefaultStyleTokens.layout)
+        // No list geometry rides in the generic layout group any more (D-121):
+        // the only difference from the base is the compact progress height.
+        assertThat(resolved.layout).isEqualTo(
+            DefaultStyleTokens.layout.copy(miniPlayerProgressHeight = 6.dp),
+        )
     }
 
     @Test
@@ -328,28 +338,83 @@ class StyleTokenResolverTest {
     }
 
     @Test
-    fun colourEnumsLeaveTheBasePaletteUntilSchemeDerivationExists() {
+    fun systemColoursFallBackToTheModeAwareDefaultWithoutAHostEnvironment() {
+        // TODO 6a/6b: colour derivation is live, so `seed` changes roles. `system`
+        // stays the token/default scheme until the host supplies API 31+
+        // dynamic schemes; below that floor the fallback follows `darkMode`.
         val base = DefaultStyleTokens.colors
-        for (source in ColorSource.entries) {
-            for (mode in DarkMode.entries) {
-                for (palette in ColorPalette.entries) {
-                    for (contrast in ColorContrast.entries) {
-                        val tokens = StyleTokenResolver.resolve(
-                            defaultDocument().copy(
-                                app = StyleApp(
-                                    colorSource = source,
-                                    seedColor = "#112233",
-                                    darkMode = mode,
-                                    colorPalette = palette,
-                                    colorContrast = contrast,
-                                ),
-                            ),
-                        )
-                        assertThat(tokens.colors).isEqualTo(base)
-                    }
-                }
+        val light = ColorSchemeDerivation.defaultTokens(dark = false)
+        for (palette in ColorPalette.entries) {
+            for (contrast in ColorContrast.entries) {
+                fun resolve(mode: DarkMode) = StyleTokenResolver.resolve(
+                    defaultDocument().copy(
+                        app = StyleApp(
+                            colorSource = ColorSource.SYSTEM,
+                            seedColor = "#112233",
+                            darkMode = mode,
+                            colorPalette = palette,
+                            colorContrast = contrast,
+                        ),
+                    ),
+                ).colors
+
+                assertThat(resolve(DarkMode.SYSTEM)).isEqualTo(base)
+                assertThat(resolve(DarkMode.DARK)).isEqualTo(base)
+                assertThat(resolve(DarkMode.LIGHT)).isEqualTo(light)
+                assertThat(resolve(DarkMode.BLACK)).isEqualTo(base.toAmoled())
             }
         }
+
+        val seed = StyleTokenResolver.resolve(
+            defaultDocument().copy(
+                app = StyleApp(
+                    colorSource = ColorSource.SEED,
+                    seedColor = "#112233",
+                    colorPalette = ColorPalette.VIBRANT,
+                    colorContrast = ColorContrast.HIGH,
+                ),
+            ),
+        )
+        assertThat(seed.colors).isNotEqualTo(base)
+    }
+
+    @Test
+    fun theResolverCarriesTheDocumentDarkModeIntoTheResolvedColoursOnly() {
+        val base = defaultDocument()
+        fun resolve(mode: DarkMode): StyleTokens = StyleTokenResolver.resolve(
+            base.copy(
+                app = StyleApp(
+                    colorSource = ColorSource.SEED,
+                    seedColor = "#112233",
+                    darkMode = mode,
+                ),
+            ),
+        )
+        val light = resolve(DarkMode.LIGHT)
+        val dark = resolve(DarkMode.DARK)
+        val black = resolve(DarkMode.BLACK)
+
+        assertThat(light.colors.isDark).isFalse()
+        assertThat(dark.colors.isDark).isTrue()
+        assertThat(black.colors.isDark).isTrue()
+        assertThat(light.colors).isNotEqualTo(dark.colors)
+        assertThat(black.colors.background).isEqualTo(Color.Black)
+        assertThat(black.colors.surfaceContainer).isEqualTo(dark.colors.surfaceContainer)
+
+        // T8D-01: the resolved now-playing progress roles ride with the active
+        // scheme instead of staying on the default one.
+        assertThat(light.nowPlaying.compact.progress.activeColor)
+            .isEqualTo(light.colors.progressActive)
+        assertThat(light.nowPlaying.expanded.portrait.progress.trackColor)
+            .isEqualTo(light.colors.progressTrack)
+        assertThat(dark.nowPlaying.compact.progress.activeColor)
+            .isEqualTo(dark.colors.progressActive)
+        assertThat(light.copy(colors = dark.colors)).isNotEqualTo(dark)
+
+        // Every other non-colour group is untouched by the mode.
+        assertThat(light.typography).isEqualTo(DefaultStyleTokens.typography)
+        assertThat(light.layout).isEqualTo(DefaultStyleTokens.layout)
+        assertThat(light.effects).isEqualTo(DefaultStyleTokens.effects)
     }
 
     @Test

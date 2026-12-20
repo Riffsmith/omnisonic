@@ -1,6 +1,5 @@
 package app.omnisonic.feature.library.ui
 
-import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -40,7 +39,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,33 +48,30 @@ import app.omnisonic.feature.library.browse.BrowseUiState
 import app.omnisonic.feature.library.browse.LibrarySection
 import app.omnisonic.provider.api.CoverImageKey
 import app.omnisonic.style.OmnisonicTheme
+import app.omnisonic.style.ResolvedListGeometry
 import java.text.NumberFormat
 
 private const val LOAD_MORE_KEY = "load-more"
-
-@Composable
-private fun isLandscape(): Boolean =
-    LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-
-@Composable
-private fun tokenGridColumns(): Int = OmnisonicTheme.tokens.layout.gridColumnsFor(isLandscape())
 
 /**
  * Library section scaffold (UI_SPEC.md §3.4): header row (title + item
  * count), then the loading/content/empty/error states. The [content] slot
  * renders the loaded page list (grid or song list) including the load-more
  * footer.
+ *
+ * The loading placeholder and the content body receive the same resolved
+ * geometry instance, so a list and its placeholder can never disagree.
  */
 @Composable
 fun <T> LibrarySectionScreen(
     section: LibrarySection,
     state: BrowseUiState<T>,
-    showGridPlaceholder: Boolean,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
-    content: @Composable (content: BrowseUiState.Content<T>) -> Unit,
+    content: @Composable (content: BrowseUiState.Content<T>, geometry: ResolvedListGeometry) -> Unit,
 ) {
     val tokens = OmnisonicTheme.tokens
+    val geometry = libraryGeometry(section)
     Column(modifier = modifier.fillMaxSize()) {
         val loaded = state as? BrowseUiState.Content<T>
         Row(
@@ -102,10 +97,10 @@ fun <T> LibrarySectionScreen(
         }
         Box(modifier = Modifier.fillMaxSize()) {
             when (state) {
-                BrowseUiState.Loading -> SectionPlaceholderBody(showGridPlaceholder)
+                BrowseUiState.Loading -> SectionPlaceholderBody(geometry, section.rendersGrid())
                 BrowseUiState.Empty -> SectionMessageBody(emptyCopy(section))
                 BrowseUiState.Error -> SectionErrorBody(onRetry)
-                is BrowseUiState.Content -> content(state)
+                is BrowseUiState.Content -> content(state, geometry)
             }
         }
     }
@@ -159,22 +154,22 @@ private fun SectionErrorBody(onRetry: () -> Unit) {
 
 /** Token-sized stand-in grid/list shown while the first page loads. */
 @Composable
-private fun SectionPlaceholderBody(showGrid: Boolean) {
+private fun SectionPlaceholderBody(geometry: ResolvedListGeometry, showGrid: Boolean) {
     val tokens = OmnisonicTheme.tokens
     if (showGrid) {
-        val columns = tokenGridColumns()
+        val columns = geometry.columns
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
             contentPadding = PaddingValues(
                 horizontal = tokens.layout.pagePadding,
                 vertical = tokens.spacing.md,
             ),
-            horizontalArrangement = Arrangement.spacedBy(tokens.layout.gridSpacing),
-            verticalArrangement = Arrangement.spacedBy(tokens.layout.gridSpacing),
+            horizontalArrangement = Arrangement.spacedBy(geometry.spacing),
+            verticalArrangement = Arrangement.spacedBy(geometry.spacing),
             modifier = Modifier.fillMaxSize(),
             userScrollEnabled = false,
         ) {
-            items((0 until columns * 3).toList(), key = { it }) {
+            items((0 until placeholderSlotCount(geometry)).toList(), key = { it }) {
                 Box(
                     modifier = Modifier
                         .aspectRatio(tokens.imagery.gridAspectRatio)
@@ -269,6 +264,7 @@ internal fun ScrollGateReporter(
 @Composable
 fun <T> CoverGridBody(
     content: BrowseUiState.Content<T>,
+    geometry: ResolvedListGeometry,
     itemKey: (T) -> Long,
     cover: ((T) -> CoverImageKey?)?,
     title: (T) -> String,
@@ -283,15 +279,15 @@ fun <T> CoverGridBody(
     val gridState = rememberLazyGridState()
     ScrollGateReporter(gridState, onScrollInProgress)
     LazyVerticalGrid(
-        columns = GridCells.Fixed(tokenGridColumns()),
+        columns = GridCells.Fixed(geometry.columns),
         state = gridState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             horizontal = tokens.layout.pagePadding,
             vertical = tokens.spacing.md,
         ),
-        horizontalArrangement = Arrangement.spacedBy(tokens.layout.gridSpacing),
-        verticalArrangement = Arrangement.spacedBy(tokens.layout.gridSpacing),
+        horizontalArrangement = Arrangement.spacedBy(geometry.spacing),
+        verticalArrangement = Arrangement.spacedBy(geometry.spacing),
     ) {
         items(content.items, key = itemKey) { item ->
             val tileClick: (() -> Unit)? = onClick?.let { callback -> { callback(item) } }

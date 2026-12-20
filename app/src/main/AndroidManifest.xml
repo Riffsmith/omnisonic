@@ -58,6 +58,13 @@
                 android:resource="@xml/log_file_paths" />
         </provider>
 
+        <!-- Read-only in-memory source for a shared style export (D-122 Q20). -->
+        <provider
+            android:name="app.omnisonic.share.StyleExportProvider"
+            android:authorities="${applicationId}.styleexport"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <receiver
             android:name="androidx.media3.session.MediaButtonReceiver"
             android:exported="true">

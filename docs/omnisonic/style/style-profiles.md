@@ -1,10 +1,15 @@
 # Style profiles — `style-profiles.md`
 
-Purpose: pin the built-in style profiles Omnisonic ships (delivery form, identity, naming, validation) and the pure profile→token resolution, plus, in later sections, the colour source and dark mode. This revision covers the Phase 9 TODO 4a built-ins, the TODO 4b resolver, the TODO 4c profile-backed source with its Hilt wiring, the TODO 4d live repaint, and the TODO 4R1 production baseline + now-playing fidelity correction (D-105).
+Purpose: pin the built-in style profiles Omnisonic ships (delivery form, identity, naming, validation) and the pure profile→token resolution, plus, in later sections, the colour source and dark mode. This revision covers the Phase 9 TODO 4a built-ins, the TODO 4b resolver, the TODO 4c profile-backed source with its Hilt wiring, the TODO 4d live repaint, and the TODO 4R1 production baseline + now-playing fidelity correction (D-105), the TODO 6a colour source and the TODO 6b dark-mode resolution.
 
 How derived: own design for Phase 9 TODO 4a/4b (`.agents/plans/phase-9-tasks.md` TODO 4a/4b), constrained by the delivery-form decision D-77 (raw asset JSON), the schema v1 contract in `style-schema.md` (§1 Model, §4 Decoding, §6 Normalized form), the loader's asset seam in `style-loader.md` (`StyleAssetSource`: built-ins are matched by document id, and the asset file name equals `<id>.json`) and the existing Phase 5 token surface in `style/src/main/java/app/omnisonic/style/StyleTokens.kt`. The six documents were authored as typed `StyleDocument`s and emitted through `StyleWriter`, so each asset is already in the canonical normalized form. The resolver is a total `when`-driven mapping over the typed document, because a validated document must always yield tokens.
 
 Confidence: `[VERIFIED]` against `BuiltinStyleAssetsTest` (9 cases), `StyleTokenResolverTest` (13 cases), `ProfileStyleTokenSourceTest` (5 cases) and `StyleWiringTest` (4 cases) run over the actual shipped files in both test variants, plus `StyleRepaintTest` (7 cases, debug variant) and the production-source Roborazzi goldens, and against the naming diff of every asset string/id/name and every new identifier against all 241 strings of the reference key index plus the THEMING §4 kept names. `[INFERRED]` for the choice of the seven distinguishing documents (they encode the plan's default / compact-list / large-cover / tablet / three now-playing concepts against v1 defaults; no studied preset was copied) and for the v1 single-grid-spacing representative (portrait). `[UNKNOWN]` for every on-device result (asset loading through `AssetManager`, APK packaging, token rendering) — no device was attached.
+
+Evidence status (audit F-10, 2026-12-06): the `/tmp/opencode/phase-9-task-6a/6b/6c-*` gate, XML and
+golden logs cited below are no longer present; those gate claims are tagged `[VERIFIED — records]`
+and rest on the implementation records, with the recorded counts, times and golden hashes kept as
+historical values that do not describe the current working tree.
 
 Date: 2026-11-23
 
@@ -58,26 +63,26 @@ Links: `style-schema.md` (§1, §4, §6), `style-format.md` (§3), `style-loader
 
 ## 2. Resolution
 
-[VERIFIED — source] `StyleTokenResolver.resolve(document: StyleDocument): StyleTokens` (`style/src/main/java/app/omnisonic/style/StyleTokenResolver.kt`) is a pure, total function: the same document always yields structurally equal tokens. Its only input is a document the loader already merged over its built-in default (D-72) and the decoder already validated (D-68), so the resolver has no `Context`, no suspension, no I/O and no fallback branch. Out-of-schema input cannot reach it: `StyleDecodeResult.Rejected` carries no document, so only a `Decoded` document exists at this seam.
+[VERIFIED — source] `StyleTokenResolver.resolve(document: StyleDocument, environment: ColorEnvironment = DefaultColorEnvironment): StyleTokens` (`style/src/main/java/app/omnisonic/style/StyleTokenResolver.kt`) is a pure, total function: the same document and environment always yield structurally equal tokens. Its inputs are a document the loader already merged over its built-in default (D-72) and the decoder already validated (D-68), plus the host-supplied colour environment as a value (§5), so the resolver has no `Context`, no suspension, no I/O and no fallback branch of its own. Out-of-schema input cannot reach it: `StyleDecodeResult.Rejected` carries no document, so only a `Decoded` document exists at this seam.
 
 | Token group | Source in the v1 document |
 |---|---|
-| `colors` | base — the colour enums (`colorSource`, `seedColor`, `darkMode`, `colorPalette`, `colorContrast`) do not alter tokens until scheme derivation (TODO 6a/6b) |
-| `typography` | base (no v1 field yet) |
+| `colors` | derived (§5/§6) — `app.colorSource` `system` resolves the host dynamic role set from API 31 and the mode-aware token/default scheme below it; `seed` derives from `app.seedColor` through `app.colorPalette` and `app.colorContrast`; `app.darkMode` selects light/dark/AMOLED independently of the system theme |
+| `typography` | base sizes, line heights, weights and letter spacing; the `fonts` role split below is applied to these slots by `TypographyTokens.withFamilies` before the theme consumes them (D-87) |
 | `spacing` | base (no v1 field yet) |
 | `shapes` | `app.cornerScale` → `CornerScale` (name-for-name); `cover`/`pill` keep the base values |
-| `layout` | `pages.albums.columns` → `gridColumnsPortrait`/`gridColumnsLandscape`; `pages.albums.spacingDp.portrait` → `gridSpacing`; `nowPlaying.compact.progress.heightDp` → `miniPlayerProgressHeight`; every other layout value stays base |
+| `layout` | `pages` → `tokens.library` per list (`ResolvedLibraryLayout`: albums/artists/genres/playlists portrait/landscape columns + spacing, clamped to 1..12 / 0..64 dp; no global grid token, D-121); `nowPlaying.compact.progress.heightDp` → `miniPlayerProgressHeight`; every other layout value stays base |
 | `imagery` | base (no v1 field yet) |
 | `surfaces` | base (no v1 field yet) |
 | `effects` | `app.effects.quality`/`progressiveBlur`/`overlayAlpha`/`legibilityShield`/`artColorFollowing`/`audioReactive`/`tiltParallax`/`tiltParallaxMaxOffsetDp`; `nowPlaying.background` → `BackdropStack` (a `null` background keeps `DefaultBackdropStacks.SUBTLE`) |
 | `motion` | base (no v1 field yet) |
-| `fonts` | `app.fontFamilies` per role (`null` = platform default); `customFontUris` stays empty (v1 has no custom faces) |
+| `fonts` | `app.fontFamilies` per role (`null` = platform default); `customFontUris` stays empty (v1 has no custom faces); title/body/nav map to the D-87 platform catalogue and reach text through `TypographyTokens.withFamilies`, unknown refs falling back to the platform default |
 
 [VERIFIED — source/test] Every mapped v1 enum is covered by an exhaustive `when`, so a new enum constant cannot compile without a token decision: `CornerRoundness` → `CornerScale`, `QualityTier` → `EffectsQuality`, `ProgressiveBlur` → `ProgressiveBlurMode`, `BackdropExtent` → `BackdropScope`, `BackdropBlendMode` → `BackdropBlend`, `BackdropColor` → `BackdropColorRole`, `BackdropAnchor` → `BackdropGradientAnchor`, `BackdropBlurExtent` → `BackdropBlurScope`, and every `BackdropLayerKind` payload type → its `BackdropLayerType` (layer params carry through: art scale, blur radius/scope, gradient anchor/colours/art tint, grain density, vignette strength, mesh intensity, plus alpha and blend on every layer).
 
-[INFERRED] `LayoutTokens` carries one grid spacing for both orientations, so `pages.albums.spacingDp.portrait` is the v1 representative value; per-orientation spacing and the per-list pairs (`artists`, `genres`, `songs`, `playlists`) need token fields that arrive with TODO 7b. The `nowPlaying` block/button/text/progress composition, `home.sections` and the colour/dark-mode enums have no token group in v1 either, so those groups stay at the base rather than inventing a mapping — the now-playing-only built-ins (`Minimal Player`, `Queue Player`) therefore resolve exactly to `DefaultStyleTokens`, and their distinguishing values remain document-only until TODO 8.
+[INFERRED] `LayoutTokens` carries one grid spacing for both orientations, so `pages.albums.spacingDp.portrait` is the v1 representative value; per-orientation spacing and the per-list pairs (`artists`, `genres`, `songs`, `playlists`) need token fields that arrive with TODO 7b. `app.darkMode` is resolved by §6 since TODO 6b, so every colour field now reaches the palette.
 
-[VERIFIED — test] `StyleTokenResolverTest` (12 cases, both variants) pins: the default profile resolving exactly to `DefaultStyleTokens`; each built-in's expected tokens (Compact List 4/6 columns at 4 dp; Large Cover 2/3 at 12 dp; Tablet Wide 5/8 at 12 dp with `LARGE` corners and the 42 dp extra-large radius; Artwork Player's full-screen album-art → blur (48 dp, full-screen, 0.6) → gradient (`TOP_AND_BOTTOM`, scrim→background) stack); Minimal/Queue keeping base tokens while Artwork differs; determinism across repeated calls and fresh decodes; every corner roundness, quality tier, progressive blur, backdrop colour/blend/anchor/blur-extent/layer-kind and backdrop extent; the albums/compact-progress layout effects with the other lists untokenised; font families and effect flags field by field; every colour enum leaving the palette unchanged; and the broken built-in fixture rejected before any document exists.
+[VERIFIED — test] `StyleTokenResolverTest` (13 cases, both variants) pins: the default profile and every `system` colour-enum combination without a host environment resolving exactly to `DefaultStyleTokens`, while a `seed` document does not; each built-in's expected tokens (Compact List 4/6 columns at 4 dp; Large Cover 2/3 at 12 dp; Tablet Wide 5/8 at 12 dp with `LARGE` corners and the 42 dp extra-large radius; Artwork Player's full-screen album-art → blur (48 dp, full-screen, 0.6) → gradient (`TOP_AND_BOTTOM`, scrim→background) stack); Minimal/Queue keeping base tokens while Artwork differs; determinism across repeated calls and fresh decodes; every corner roundness, quality tier, progressive blur, backdrop colour/blend/anchor/blur-extent/layer-kind and backdrop extent; the albums/compact-progress layout effects with the other lists untokenised; font families and effect flags field by field; and the broken built-in fixture rejected before any document exists. Colour derivation itself is pinned by `ColorSchemeDerivationTest` (§5).
 
 [UNKNOWN] On-device rendering of the resolved tokens — the resolver is JVM-verified only; live repaint belongs to TODO 4d.
 
@@ -125,7 +130,7 @@ Links: `style-schema.md` (§1, §4, §6), `style-format.md` (§3), `style-loader
 
 ### 4.2 Repaint evidence
 
-[VERIFIED — test] `StyleRepaintTest` (7 cases, debug variant — compose-rule tests live in `app.omnisonic.shell`, which the release variant excludes) composes the observing theme over a real `ProfileStyleTokenSource` whose documents are decoded from the shipped assets and asserts a visible token-driven value (`Text` carrying `layout.gridColumnsPortrait`/`Landscape`):
+[VERIFIED — test] `StyleRepaintTest` (7 cases, debug variant — compose-rule tests live in `app.omnisonic.shell`, which the release variant excludes) composes the observing theme over a real `ProfileStyleTokenSource` whose documents are decoded from the shipped assets and asserts a visible token-driven value (`Text` carrying the resolved `library.albums` portrait/landscape columns):
 
 | Case | Behaviour pinned |
 |---|---|
@@ -145,3 +150,100 @@ Links: `style-schema.md` (§1, §4, §6), `style-format.md` (§3), `style-loader
 
 - [VERIFIED] TODO 4d adds no UI, no editor, no dynamic colour or dark-mode derivation (TODO 6), no gesture work (TODO 9), and changes no resolver, loader, store, converter, schema v1, asset or Room contract. The theme is the only consumer seam: `OmnisonicApp` observes the source, screens are untouched, and no screen reinterprets a style value.
 - [VERIFIED — gate 2026-11-23] `StyleRepaintTest` 7/7 (debug); `:style` 79/0/0/0 in both variants; `:app` 181/0/0/0 debug and 44/0/0/0 release; serial gate including `:app:verifyRoborazziDebug --rerun-tasks` and `:app:assembleDebug` exit 0 (`/tmp/opencode/phase-9-task-4d-gate.log`; XML `/tmp/opencode/phase-9-task-4d-xml-totals.txt`).
+
+## 5. Colour source (TODO 6a, D-88/D-119)
+
+[VERIFIED — decision] The colour enums were already in schema v1 (D-67): `app.colorSource` (`SYSTEM` default), `app.seedColor` (`#7CC4FF` default), `app.darkMode`, `app.colorPalette` (`TONAL_SPOT` default) and `app.colorContrast` (`STANDARD` default). TODO 6a makes `colorSource`, `seedColor`, `colorPalette` and `colorContrast` real; TODO 6b adds `darkMode` (§6). Nothing about the schema, decoder, writer or built-in assets changed.
+
+[VERIFIED — source] **The environment is an input, never a platform read.** `:style` adds `ColorEnvironment(apiLevel, systemDark, dynamicSchemes)` and `SystemDynamicSchemes(light, dark)` — plain immutable values. `:app` `SystemColorEnvironment` is the only Android reader: `Build.VERSION.SDK_INT`, the `uiMode` night flag, and `Material3.dynamicLightColorScheme`/`dynamicDarkColorScheme` from API 31 (a platform that cannot supply a scheme yields an empty set, not an error), re-read on `ComponentCallbacks2.onConfigurationChanged` and exposed as a distinct `Flow<ColorEnvironment>`. No file under `:style` references `Build`, `Context`, `Configuration` or a dynamic-scheme API; a source-guard test pins that.
+
+[VERIFIED — source] **One resolution, one flow.** `ColorSchemeDerivation.resolve(app, environment)` is pure and total: `system` returns the supplied light/dark dynamic role set from API 31 and `DefaultStyleTokens.colors` below that floor (or when none was supplied) — the deterministic Q11 fallback; `seed` parses `app.seedColor` with `ColorSeed` and derives `SchemeTonalSpot`/`SchemeNeutral`/`SchemeVibrant`/`SchemeExpressive`/`SchemeRainbow`/`SchemeFruitSalad`/`SchemeMonochrome`/`SchemeFidelity`/`SchemeContent` for `app.colorPalette`, with `app.colorContrast` → contrast level `0.0`/`0.5`/`1.0` and the requested mode (§6) selecting the light or dark role set. The derived scheme maps every Material role onto `ColorTokens`; the five app-only roles are derived from one role each (`coverPlaceholder` ← `surfaceContainerHigh`, `onCoverPlaceholder` ← `onSurfaceVariant`, `progressTrack` ← `surfaceContainerHighest`, `progressActive` ← `primary`, `nowPlayingBackground` ← `surfaceContainerLow`, `selectedIndicator` ← `primary`, `accentOverrides` empty), so a resolved palette is never partly scheme and partly base. The same `ColorTokens` feeds `LocalStyleTokens` and `MaterialTheme.colorScheme`, so direct `tokens.colors` readers and Material components see one scheme.
+
+[VERIFIED — source] `ProfileStyleTokenSource(activeDocument, environment, fallback)` combines both inputs **before** resolution and keeps the single `distinctUntilChanged`, so an environment-only change that resolves equal tokens emits nothing, while a real light/dark or seed change repaints live exactly once. `:app` `StyleWiringModule` binds the environment flow into the one production source; `OmnisonicApp` and every screen are unchanged.
+
+[VERIFIED — source] **The Colour card** (`docs/omnisonic/style/style-editor.md` §9) writes only the four document fields through the 5a0 `commitEdit` seam. The seed picker is the Q12 answer: a fixed swatch row plus a hex field that accepts exactly the decoder's `#RRGGBB`/`#AARRGGBB` grammar through the same `ColorSeed` parser. An invalid value is refused path-qualified at `app.seedColor` as a typed `REJECTED` failure with no write and no Undo entry; the field is the only free-entry path and the screen holds no colour override. There is deliberately no `artColorFollowing` control (D-88/D-101/F-11).
+
+[VERIFIED — decision/golden] Following the phone by default is a visible change: 4 of the 5 production-source goldens now differ in colour only (layout, text, sizes and icons identical) because Robolectric's system mode is light while the old static palette was dark. Explicit user approval was obtained (R-25), the goldens were re-recorded, and `:app:verifyRoborazziDebug` is green with the new hashes (`shell_home=ee32ba73…`, `now_playing=c347d8a9…`, `queue=b1f80116…`, `mini_player_visible=45e39e4d…`; `mini_player_hidden` unchanged at `022fd525…`). §4's earlier byte-identical claim describes the pre-6a baseline and is superseded for colour, not for geometry.
+
+[VERIFIED — test] `ColorSchemeDerivationTest` (10 cases, both variants) pins: every palette × contrast in light and dark against the pinned library scheme and the app-only role derivations; determinism; tonal-spot parity with the library; the API-31 light/dark dynamic choice; the below-API-31 and no-scheme deterministic fallbacks; the seed grammar; that a seed never resolves to the untouched base palette; direct-token vs Material role parity; and the no-Android-in-`:style` source guard. `ProfileStyleTokenSourceTest` adds an environment-only change emitting exactly once per effective change and a live seed repaint. `StyleWiringTest` pins the fresh install as every non-colour group unchanged plus the environment-resolved role set.
+
+[VERIFIED — records] **Gate.** The TODO 6a serial command ran exit 0 in 3m26s (`/tmp/opencode/phase-9-task-6a-gate.log`; XML `/tmp/opencode/phase-9-task-6a-xml-totals.txt`): `:style` 132/0/0/0 both (was 120), `:feature-settings` 172/0/0/0 both (was 168), `:app` 220/0/0/0 debug (count unchanged; two tests updated) / 45/0/0/0 release, `:app:assembleDebug` green. 16 new tests (target ≥ 8), none skipped or weakened. Banned-name scan exit 0 over 99 paths; the D-76 five-path `key_allowlist` stayed byte-unchanged. Device colour rendering, wallpaper schemes and light/dark transitions remain `[UNKNOWN device]`.
+
+## 6. Dark mode (TODO 6b, D-13/D-67)
+
+[VERIFIED — decision] `app.darkMode` was already in schema v1 (D-67) with four values and default `SYSTEM` (`style-schema.md` §1.2). TODO 6b makes it real without changing the schema, decoder, writer or any built-in asset — all seven ship `"darkMode": "SYSTEM"`. The Colour card still exposes no mode control (`style-editor.md` §9): 6b is model/derivation only and no screen reads a mode enum.
+
+[VERIFIED — source] **Resolution.** `ColorSchemeDerivation.resolve(app, environment)` resolves the requested light/dark first, independently of `app.colorSource`, then derives the palette in that mode:
+
+| `app.darkMode` | Requested scheme | Consults the host? |
+|---|---|---|
+| `SYSTEM` | `environment.systemDark` | yes — the only value that does |
+| `LIGHT` | light | no |
+| `DARK` | dark | no |
+| `BLACK` | dark, then the AMOLED surface set | no |
+
+- `seed` derives the requested light/dark role set from `app.seedColor` × `app.colorPalette` × `app.colorContrast` exactly as §5.
+- `system` from API 31 uses the supplied `SystemDynamicSchemes` light or dark set for the requested mode.
+- `system` below API 31 (or with no supplied set) is deterministic and mode-aware: `DefaultStyleTokens.colors` for dark, and the pinned library's default-seed `TONAL_SPOT`/`STANDARD` light scheme for light. Any supplied dynamic set is ignored below the floor. This is the API-floor behaviour the task owns; it supersedes 6a's mode-blind `DefaultStyleTokens.colors` fallback.
+
+[VERIFIED — source] **The AMOLED surface set (`BLACK`).** `black` is the dark scheme with the base surfaces flattened to `#000000`: `background`, `surface`, `surfaceDim`, `surfaceContainerLowest`, `surfaceContainerLow`, `nowPlayingBackground`. Everything else keeps the dark scheme — `surfaceContainer`/`High`/`Highest`, `surfaceVariant`, `surfaceBright`, every `on*` role, `coverPlaceholder`/`onCoverPlaceholder`, `progressTrack`, the inverse roles and `scrim`. The six flattened roles are the only difference from `DARK`, so elevation still reads, the cover placeholder and progress track remain visible, the legibility shield still has a surface, and the style's own seed/palette/contrast still paint. There is no second AMOLED palette and no second scheme path.
+
+[VERIFIED — source/test] **Scheme metadata and the real light path.** `ColorTokens.isDark` (default `true`) is the resolved metadata. `DynamicScheme.toColorTokens()` carries the pinned library's `isDark`; `ColorScheme.toColorTokens(dark)` takes the caller's mode because a Material `ColorScheme` has no light/dark marker. `OmnisonicTheme.toColorScheme()` chooses `lightColorScheme()` or `darkColorScheme()` from `isDark` and then copies every role, so a light role set is never fed through `darkColorScheme`. Direct `tokens.colors` readers and Material components still see one scheme.
+
+[VERIFIED — source/test] **Live repaint.** `ProfileStyleTokenSource` already combines the active document and the environment before resolution and keeps the single `distinctUntilChanged`; a `darkMode` switch or an environment-only system change therefore repaints exactly once per effective change. An explicit mode ignores system changes that resolve the same tokens, and re-selecting the same mode emits nothing.
+
+[VERIFIED — test] `ColorSchemeDerivationTest` (17 cases, both variants) adds: each mode's role set and `isDark` metadata; a real light scheme (light background/surface, dark on-colours) plus a source pin that the theme selects the builder from `isDark`; the six-role AMOLED set with the elevated/text roles unchanged; explicit modes independent of the system theme; the API 29/30/31 matrix for the `system` source; supplied-`ColorScheme` metadata; and a guard that no `:feature-settings`, `:feature-library` or `:app` source file reads a mode enum. `ProfileStyleTokenSourceTest` (9 cases) adds a live dark-mode switch and SYSTEM-follows-environment/explicit-ignores-it. `StyleTokenResolverTest` (14 cases) adds that the mode reaches `colors` only.
+
+[VERIFIED — records] **Gate.** The TODO 6b serial command exited 0 in 2m13s (`/tmp/opencode/phase-9-task-6b-gate.log`; XML `/tmp/opencode/phase-9-task-6b-xml-totals.txt`): `:style` 142/0/0/0 both (was 132), `:feature-settings` 172/0/0/0 both (unchanged), `:app` 220/0/0/0 debug plus a separate `:app:testReleaseUnitTest` 45/0/0/0 release (counts unchanged), `:app:assembleDebug` green. 10 new tests (target ≥ 7), none skipped or weakened. `:app:verifyRoborazziDebug --rerun-tasks` exit 0 with all five goldens unchanged and no re-record (R-25). Banned-name scan exit 0; the D-76 five-path `key_allowlist` stayed byte-unchanged. AMOLED rendering, wallpaper schemes and light/dark transition feel remain `[UNKNOWN device]`.
+
+## 7. Contrast (TODO 6c, D-13/D-101)
+
+[VERIFIED — decision] D-13 already fixed the policy: the auto legibility shield raises the scrim until
+rendered text passes its contrast floor, and effects are never load-bearing for legibility (a degraded or
+absent effect leaves the base surfaces plus the manual scrim and the shield in place). TODO 6c adds no new
+policy, no second shield and no second scheme path; it is a regression child that proves the existing
+policy across every colour-source/dark-mode combination and through the shield's real consumer.
+
+[VERIFIED — source] **One consumer wiring.** The shield's inputs were computed inline in the composable
+`BackdropSurface`; TODO 6c moves that calculation into one production seam in `:style`:
+`BackdropStack.renderPlan(colors, effects, apiLevel, artColor, hasArtBitmap)`. It derives the backdrop
+luminance from the extracted art colour (or `surfaceContainer` for the documented placeholder) and the
+text luminance from the resolved `onBackground` role, and feeds the style's `app.effects.overlayAlpha` as
+the manual floor and `app.effects.legibilityShield` as the master switch, then delegates to the existing
+`renderPlan(quality, apiLevel, luminances…)`. `BackdropSurface` is still the only surface and now calls
+that overload, so the screen and its regression tests cannot disagree about what the shield sees.
+`LegibilityShield.scrimAlpha` remains the one pure helper (pinned by `StyleTokensTest`), and the helper is
+never tested in place of the consumer.
+
+[VERIFIED — source] **The recorded floor and its scope.** The minimum is 4.5:1
+(`LegibilityShield.MIN_CONTRAST_RATIO`) against the composited backdrop. Only art-bearing stacks get a
+scrim: the art-free default `SUBTLE` stack resolves a zero scrim in all four dark modes, which is what
+keeps the default look unchanged. A dark text role on a dark backdrop cannot be rescued by darkening and
+passes the manual floor through; unreachable targets clamp to a full scrim. The contract has no device
+claim — compositing on real hardware, AMOLED panel behaviour and wallpaper-derived schemes stay
+`[UNKNOWN device]`.
+
+[VERIFIED — test] **The matrix and its reader paths.** `ContrastRegressionTest` (4 cases, both `:style`
+variant) pins:
+
+| Case | Behaviour pinned |
+|---|---|
+| `textRolesMeetTheContrastFloorInAllFourDarkModes` | 17 text/surface pairs (`onBackground`/`background`, the `onSurface` and `onSurfaceVariant` container pairs, every `on*` container pair, inverse and cover-placeholder) pass 4.5:1 for `SYSTEM`, `LIGHT`, `DARK` and `BLACK` |
+| `theProductionConsumerRaisedScrimCompositesToTheMinimumContrast` | the token-fed consumer overload raises the scrim above the manual floor for a low-contrast art colour in `DARK` and `BLACK`, the analytic composite reaches 4.5:1, and disabling the style's shield returns exactly the manual floor |
+| `theArtFreeDefaultStackKeepsAZeroScrimInEveryDarkMode` | the default stack keeps a zero scrim and keeps painting in all four modes |
+| `everyColourSourceByDarkModeCombinationIsVisitedOnceAndBothReaderPathsPass` | `SYSTEM`/`SEED` × four modes, each combination visited exactly once (8 keys), every pair ≥ 4.5:1 both as a direct `tokens.colors` read and through `tokens.colors.toColorScheme()`, with equal ratios so the two reader paths cannot drift |
+
+`BackdropSurfaceRenderTest` (now 7 cases, both `:feature-library` variants) adds
+`theProductionConsumerRaisesTheScrimAndThePaintedPixelMeetsTheTextContrast`: the plan is the consumer
+overload, the pixels come from the production base/paint/scrim draw path, the painted pixel is darker than
+the manual-floor render, and the painted pixel's contrast against the resolved `onBackground` role meets
+4.5:1 in `DARK` and `BLACK`.
+
+[VERIFIED — test] **Live repaint.** `ContrastRepaintTest` (2 cases, `:app` debug only — compose-rule tests
+live in `app.omnisonic.shell`, which the release variant excludes) switches the colour source on the real
+Colour-card path and the dark mode on the same production document flow (no dark-mode control ships, §6).
+Each switch publishes exactly one new token emission, the token-driven probe text changes in place, a
+document change that resolves equal tokens publishes nothing, and one host `Activity` plus one remembered
+marker survive — no recreation. This complements §6's flow-level exactly-once pin rather than repeating it.
+
+[VERIFIED — records] **Gate.** The exact TODO 6c serial command exited 0 in 1m20s (`/tmp/opencode/phase-9-task-6c-gate.log`; XML `/tmp/opencode/phase-9-task-6c-xml-totals.txt`): `:style` **146/0/0/0** both (was 142, +4), `:app` **222/0/0/0** debug (was 220, +2), `:app:assembleDebug` green. `:feature-library` is not in the task command, so it ran separately: **174/0/0/0** both (was 173, +1) (`/tmp/opencode/phase-9-task-6c-feature-library.log`). 7 new tests (target ≥ 5), none skipped or weakened. Because the consumer refactor must not move pixels, `:app:verifyRoborazziDebug --rerun-tasks` exited 0 and all five golden hashes were byte-identical with no re-record (R-25; `/tmp/opencode/phase-9-task-6c-goldens-{before,after}.txt`). Banned-name scan exit 0 over every touched source/test path; the D-76 five-path `key_allowlist` stayed byte-unchanged (`6c763c57…`). No schema key/version/migration, Room v3, DataStore, playback, asset or editor change; `:feature-settings` untouched; device visual behaviour remains `[UNKNOWN device]`.

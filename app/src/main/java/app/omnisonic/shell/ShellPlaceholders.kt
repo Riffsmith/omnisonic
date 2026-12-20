@@ -17,9 +17,10 @@ import app.omnisonic.R
 import app.omnisonic.style.OmnisonicTheme
 
 /**
- * Phase 5 placeholder screens for routes whose content lands in later tasks
- * (home content = Phase 9; library/search/detail/now-playing/queue/tasks 4-7).
- * Home follows the UI_SPEC.md §3.3 empty state.
+ * Placeholder panes for routes whose content lands in later tasks, plus the
+ * Home setup state. TODO 7a: [HomePlaceholder] is now only the no-provider
+ * state the shell owns (`hasProvider`); a configured Home renders the real
+ * composition from `:feature-library`.
  */
 @Composable
 internal fun PlaceholderPane(text: String, modifier: Modifier = Modifier) {
@@ -35,6 +36,11 @@ internal fun PlaceholderPane(text: String, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Fresh-install Home state (UI_SPEC.md §3.3): no provider is connected, so the
+ * user is offered the setup action. Distinct from Home's empty and all-hidden
+ * states, which only exist once a provider is configured.
+ */
 @Composable
 internal fun HomePlaceholder(hasProvider: Boolean, onSetup: () -> Unit) {
     val tokens = OmnisonicTheme.tokens

@@ -13,6 +13,15 @@ import app.omnisonic.core.data.db.entity.SongEntity
 import app.omnisonic.core.data.history.HistoryPreferencesStore
 import app.omnisonic.core.data.history.HistoryRecordingGate
 import app.omnisonic.core.data.json.OmnisonicJson
+import app.omnisonic.core.data.style.StyleReadResult
+import app.omnisonic.core.data.style.StyleRepository
+import app.omnisonic.core.model.style.StyleDecodeResult
+import app.omnisonic.core.model.style.StyleDecoder
+import app.omnisonic.core.model.style.StyleDocument
+import app.omnisonic.core.model.style.StyleMigrationResult
+import app.omnisonic.core.model.style.StyleMigrator
+import app.omnisonic.core.model.style.StyleWriteResult
+import app.omnisonic.core.model.style.StyleWriter
 import app.omnisonic.provider.api.OutboxActions
 import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.Types
@@ -49,6 +58,8 @@ class BackupRestorer @Inject constructor(
     private val aggregateSettings: PlayAggregateSettings,
     private val recordingGate: HistoryRecordingGate,
     private val historyPreferences: HistoryPreferencesStore,
+    private val styleRepository: StyleRepository,
+    private val styleMigrator: StyleMigrator = StyleMigrator(),
 ) {
 
     suspend fun readBackup(source: BackupDocumentSource): ParsedBackup =
@@ -108,14 +119,56 @@ class BackupRestorer @Inject constructor(
         if (runCatching { AlbumCountRule.valueOf(settings.albumCountRule) }.isFailure) {
             throw MalformedEntry(manifest.settingsEntry, "unknown albumCountRule ${settings.albumCountRule}")
         }
-        val styleProfileJson = manifest.styleEntry?.let { name ->
+        // D-85: the style entry is migrated, decoded and normalized here, before
+        // any Room/settings/file/pointer write. An unreadable, invalid or
+        // unrepresentable style rejects the whole restore rather than being
+        // discovered after the data was already applied (F-09).
+        val style = manifest.styleEntry?.let { name ->
             val json = entries[name] ?: throw MissingEntry(name)
-            if (runCatching { anyAdapter.fromJson(json) }.getOrNull() == null) {
-                throw MalformedEntry(name, "not a JSON value")
+            val migrated = when (val outcome = styleMigrator.migrate(json)) {
+                is StyleMigrationResult.Failed -> throw MalformedEntry(
+                    name,
+                    "style document is not readable: ${outcome.firstMessage}",
+                )
+
+                is StyleMigrationResult.Migrated -> outcome.text
             }
-            json
+            val document: StyleDocument = when (val decoded = StyleDecoder.decode(migrated)) {
+                is StyleDecodeResult.Rejected -> throw MalformedEntry(
+                    name,
+                    "style document is not valid: ${decoded.firstMessage}",
+                )
+
+                is StyleDecodeResult.Decoded -> decoded.document
+            }
+            val normalized = when (val written = StyleWriter.write(document)) {
+                is StyleWriteResult.Failed -> throw MalformedEntry(
+                    name,
+                    "style document cannot be normalized: ${written.firstMessage}",
+                )
+
+                is StyleWriteResult.Written -> written.text
+            }
+            normalized to document
         }
-        return ParsedBackup(manifest, sections, settings, styleProfileJson)
+        // The manifest's derivation base must be a shipped built-in before any
+        // write; a user file that shadows the id is not a valid base.
+        manifest.styleBaseId?.let { baseId ->
+            if (styleRepository.readBuiltIn(baseId) !is StyleReadResult.Loaded) {
+                throw MalformedEntry(
+                    BackupFormat.MANIFEST_ENTRY,
+                    "styleBaseId '$baseId' is not a shipped built-in",
+                )
+            }
+        }
+        return ParsedBackup(
+            manifest = manifest,
+            sections = sections,
+            settings = settings,
+            styleProfileJson = style?.first,
+            styleDocument = style?.second,
+            styleBaseId = manifest.styleBaseId,
+        )
     }
 
     /** Read-only preview: merge counts, unmatched rows and the conflict list, no writes. */
@@ -177,7 +230,13 @@ class BackupRestorer @Inject constructor(
                 conflicts = conflicts,
             )
         }
-        return RestorePreview(parsed.manifest, providers, parsed.settings, parsed.styleProfileJson)
+        return RestorePreview(
+            manifest = parsed.manifest,
+            providers = providers,
+            settings = parsed.settings,
+            styleProfileJson = parsed.styleProfileJson,
+            styleBaseId = parsed.styleBaseId,
+        )
     }
 
     suspend fun restore(source: BackupDocumentSource, mode: RestoreMode): RestoreResult =
@@ -201,7 +260,13 @@ class BackupRestorer @Inject constructor(
             }
         }
         applySettings(parsed.settings, results)
-        return RestoreResult(mode, results, settingsApplied = true, parsed.styleProfileJson)
+        return RestoreResult(
+            mode = mode,
+            providers = results,
+            settingsApplied = true,
+            styleProfileJson = parsed.styleProfileJson,
+            styleBaseId = parsed.styleBaseId,
+        )
     }
 
     private suspend fun applySection(
@@ -427,6 +492,5 @@ class BackupRestorer @Inject constructor(
         private val eventListAdapter = OmnisonicJson.moshi
             .adapter<List<PlayEventRecord>>(Types.newParameterizedType(List::class.java, PlayEventRecord::class.java))
         private val settingsAdapter = OmnisonicJson.moshi.adapter(BackupSettingsSnapshot::class.java)
-        private val anyAdapter = OmnisonicJson.moshi.adapter(Any::class.java)
     }
 }

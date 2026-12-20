@@ -106,7 +106,12 @@ class StyleWriterTest {
                 ),
             ),
             nowPlaying = StyleNowPlaying(
-                compact = StyleCompactPlayer(progress = StyleProgress(heightDp = 1.5f)),
+                compact = StyleCompactPlayer(
+                    progress = StyleProgress(
+                        appearance = ProgressAppearance.HAIRLINE,
+                        heightDp = 1.5f,
+                    ),
+                ),
             ),
         )
 
@@ -142,21 +147,18 @@ class StyleWriterTest {
 
     @Test
     fun `empty lists keep a resolved empty shape`() {
-        val emptyPlayer = { StyleExpandedPlayer(blocks = emptyList(), buttons = emptyList()) }
+        // D-90 forbids an empty now-playing block/button list (no visible
+        // CONTROLS/PLAY_PAUSE), so only the home section list can be empty.
         val document = StyleDocument(id = "id", name = "name").copy(
             home = StyleHome(sections = emptyList()),
-            nowPlaying = StyleNowPlaying(
-                compact = StyleCompactPlayer(blocks = emptyList(), buttons = emptyList()),
-                expanded = OrientationPair(portrait = emptyPlayer(), landscape = emptyPlayer()),
-                background = null,
-            ),
+            nowPlaying = StyleNowPlaying(background = null),
         )
 
         val text = written(document)
 
         assertThat(text).contains("\"sections\": []")
-        assertThat(text).contains("\"blocks\": []")
-        assertThat(text).contains("\"buttons\": []")
+        assertThat(text).contains("\"blocks\": [")
+        assertThat(text).contains("\"buttons\": [")
         assertThat(text).contains("\"background\": null")
         assertThat((StyleDecoder.decode(text) as StyleDecodeResult.Decoded).document).isEqualTo(document)
     }

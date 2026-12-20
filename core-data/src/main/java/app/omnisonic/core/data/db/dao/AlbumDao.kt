@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import app.omnisonic.core.data.db.HomeAlbumRow
 import app.omnisonic.core.data.db.ProfileScope
 import app.omnisonic.core.data.db.entity.AlbumEntity
 
@@ -164,6 +165,51 @@ interface AlbumDao {
         """,
     )
     suspend fun selectMostPlayed(providerId: Long, limit: Int): List<AlbumEntity>
+
+    /**
+     * Home Recently added (D-111): albums by local row id descending, i.e. the
+     * order Omnisonic first inserted them. `updatedAt` is a server metadata
+     * stamp and is deliberately absent from both the ordering and the
+     * projection, so a sync can never relabel an old album as newly added.
+     */
+    @Query(
+        """
+        SELECT id AS albumId, providerId AS providerId, externalId AS externalId,
+            title AS title, displayArtist AS displayArtist, imagePath AS imagePath,
+            playCount AS playCount, lastPlayed AS lastPlayed
+        FROM albums
+        WHERE instr(',' || :excludedProviderIdsCsv || ',', ',' || providerId || ',') = 0
+        ORDER BY id DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun homeRecentlyAddedAlbumsRaw(excludedProviderIdsCsv: String, limit: Int): List<HomeAlbumRow>
+
+    suspend fun homeRecentlyAddedAlbums(scope: ProfileScope, limit: Int): List<HomeAlbumRow> =
+        homeRecentlyAddedAlbumsRaw(scope.excludedProviderIds.joinToString(","), limit)
+
+    /**
+     * Home Most played (D-111): `playCount`, `lastPlayed`, then id descending.
+     * Albums with no local play are not "most played" rows, so the count has
+     * to be positive; an empty history is therefore a truthful empty section
+     * rather than the whole library in arbitrary order.
+     */
+    @Query(
+        """
+        SELECT id AS albumId, providerId AS providerId, externalId AS externalId,
+            title AS title, displayArtist AS displayArtist, imagePath AS imagePath,
+            playCount AS playCount, lastPlayed AS lastPlayed
+        FROM albums
+        WHERE instr(',' || :excludedProviderIdsCsv || ',', ',' || providerId || ',') = 0
+            AND playCount > 0
+        ORDER BY playCount DESC, (lastPlayed IS NULL) ASC, lastPlayed DESC, id DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun homeMostPlayedAlbumsRaw(excludedProviderIdsCsv: String, limit: Int): List<HomeAlbumRow>
+
+    suspend fun homeMostPlayedAlbums(scope: ProfileScope, limit: Int): List<HomeAlbumRow> =
+        homeMostPlayedAlbumsRaw(scope.excludedProviderIds.joinToString(","), limit)
 
     @Query("SELECT MAX(lastSeenSyncId) FROM albums WHERE providerId = :providerId")
     suspend fun selectMaxLastSeenSyncId(providerId: Long): Long?

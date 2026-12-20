@@ -35,6 +35,13 @@ data class ShellPreferences(
     val onboardingSteps: List<String>,
     val onboardingComplete: Boolean,
     val networkLoggingEnabled: Boolean = false,
+    /**
+     * D-123 Q23: whether the one-time post-onboarding editor offer has been
+     * presented. It is the only additive storage key TODO 5f introduces; it is
+     * marked on first presentation so the offer appears exactly once even if it
+     * is dismissed or ignored.
+     */
+    val styleOfferSeen: Boolean = false,
 )
 
 /**
@@ -60,6 +67,7 @@ class ShellPreferencesStore(
                 onboardingSteps = parseSteps(prefs[Keys.ONBOARDING_STEPS]),
                 onboardingComplete = prefs[Keys.ONBOARDING_COMPLETE] ?: false,
                 networkLoggingEnabled = prefs[Keys.NETWORK_LOGGING] ?: false,
+                styleOfferSeen = prefs[Keys.STYLE_OFFER_SEEN] ?: false,
             )
         }
 
@@ -80,6 +88,11 @@ class ShellPreferencesStore(
         dataStore.edit { prefs -> prefs[Keys.NETWORK_LOGGING] = enabled }
     }
 
+    /** D-123: records that the one-time editor offer was presented. */
+    suspend fun markStyleOfferSeen() {
+        dataStore.edit { prefs -> prefs[Keys.STYLE_OFFER_SEEN] = true }
+    }
+
     suspend fun completeOnboardingStep(step: String) {
         dataStore.edit { prefs ->
             val remaining = parseSteps(prefs[Keys.ONBOARDING_STEPS]) - step
@@ -98,6 +111,7 @@ class ShellPreferencesStore(
         val ONBOARDING_STEPS = stringPreferencesKey("shell.onboarding_steps")
         val ONBOARDING_COMPLETE = booleanPreferencesKey("shell.onboarding_complete")
         val NETWORK_LOGGING = booleanPreferencesKey("shell.network_logging")
+        val STYLE_OFFER_SEEN = booleanPreferencesKey("shell.style_offer_seen")
     }
 
     companion object {

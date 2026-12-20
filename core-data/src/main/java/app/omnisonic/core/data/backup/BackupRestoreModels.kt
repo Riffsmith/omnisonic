@@ -1,11 +1,22 @@
 package app.omnisonic.core.data.backup
 
-/** A fully parsed and validated backup; safe to [BackupRestorer.preview] or apply. */
+import app.omnisonic.core.model.style.StyleDocument
+
+/**
+ * A fully parsed and validated backup; safe to [BackupRestorer.preview] or
+ * apply. The style entry, when present, is already migrated, decoded and
+ * normalized (D-85), so [styleProfileJson] is the exact text
+ * `StyleWriter.write(styleDocument)` produced and [styleBaseId] is the
+ * manifest's recorded built-in base (`null` on backups written before it
+ * existed).
+ */
 data class ParsedBackup(
     val manifest: BackupManifest,
     val sections: List<ParsedProviderSection>,
     val settings: BackupSettingsSnapshot,
     val styleProfileJson: String?,
+    val styleDocument: StyleDocument? = null,
+    val styleBaseId: String? = null,
 )
 
 data class ParsedProviderSection(
@@ -42,6 +53,7 @@ data class RestorePreview(
     val providers: List<ProviderRestorePreview>,
     val settings: BackupSettingsSnapshot,
     val styleProfileJson: String?,
+    val styleBaseId: String? = null,
 )
 
 data class ProviderRestoreResult(
@@ -59,5 +71,7 @@ data class RestoreResult(
     val mode: RestoreMode,
     val providers: List<ProviderRestoreResult>,
     val settingsApplied: Boolean,
+    /** Normalized style text for the caller's style restore, or null when absent. */
     val styleProfileJson: String?,
+    val styleBaseId: String? = null,
 )

@@ -21,6 +21,7 @@ internal object StyleModelSurface {
         StyleTextBlock::class.java,
         StyleControlButton::class.java,
         NowPlayingBlock::class.java,
+        StyleTopBar::class.java,
         StyleProgress::class.java,
         StyleBackdrop::class.java,
         StyleSolidBackdropLayer::class.java,

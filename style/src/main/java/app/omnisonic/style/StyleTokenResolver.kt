@@ -27,30 +27,49 @@ import app.omnisonic.core.model.style.StyleVignetteBackdropLayer
  * no I/O, no Android context and no fallback path: unknown or out-of-range input
  * cannot exist here.
  *
- * Token groups the v1 document cannot express yet stay at [DefaultStyleTokens]:
- * colour-scheme derivation (TODO 6a/6b), the now-playing block/button/text
- * composition (TODO 8) and the per-list library geometry (TODO 7b). v1's single
- * `LayoutTokens` grid pair is driven by `pages.albums`.
+ * Colour is the one group derived rather than copied: [ColorSchemeDerivation]
+ * resolves the document's colour enums over the explicit [ColorEnvironment] the
+ * host supplies (TODO 6a, D-88). Every other group the v1 document cannot
+ * express yet stays at [DefaultStyleTokens]. The per-list library geometry
+ * resolves into [StyleTokens.library] (TODO 7b, D-121) and the resolved
+ * now-playing layout (TODO 8a) rides in [StyleTokens.nowPlaying]. There is no
+ * global grid pair: every list surface reads its own resolved group.
  */
 object StyleTokenResolver {
 
-    fun resolve(document: StyleDocument): StyleTokens {
+    fun resolve(
+        document: StyleDocument,
+        environment: ColorEnvironment = DefaultColorEnvironment,
+    ): StyleTokens {
         val base = DefaultStyleTokens
         val app = document.app
         val effects = app.effects
         val pages = document.pages
+        val fonts = FontTokens(
+            fontFamilies = FontFamilies(
+                title = app.fontFamilies.title,
+                body = app.fontFamilies.body,
+                lyrics = app.fontFamilies.lyrics,
+                nav = app.fontFamilies.nav,
+            ),
+            customFontUris = base.fonts.customFontUris,
+        )
+
+        val typography = base.typography.withFamilies(fonts)
+        // One derivation, one published scheme: the progress roles a renderer
+        // paints must be the same roles carried by `StyleTokens.colors`
+        // (TODO 8d T8D-01), so the scheme is computed once and read twice.
+        val colors = ColorSchemeDerivation.resolve(app, environment)
 
         return StyleTokens(
-            colors = base.colors,
-            typography = base.typography,
+            colors = colors,
+            typography = typography,
             spacing = base.spacing,
             shapes = base.shapes.copy(cornerScale = app.cornerScale.toToken()),
             layout = base.layout.copy(
-                gridColumnsPortrait = pages.albums.columns.portrait,
-                gridColumnsLandscape = pages.albums.columns.landscape,
-                gridSpacing = pages.albums.spacingDp.portrait.dp,
                 miniPlayerProgressHeight = document.nowPlaying.compact.progress.heightDp.dp,
             ),
+            library = resolveLibraryLayout(pages),
             imagery = base.imagery,
             surfaces = base.surfaces,
             effects = base.effects.copy(
@@ -65,14 +84,14 @@ object StyleTokenResolver {
                 tiltParallaxMaxOffsetDp = effects.tiltParallaxMaxOffsetDp.dp,
             ),
             motion = base.motion,
-            fonts = FontTokens(
-                fontFamilies = FontFamilies(
-                    title = app.fontFamilies.title,
-                    body = app.fontFamilies.body,
-                    lyrics = app.fontFamilies.lyrics,
-                    nav = app.fontFamilies.nav,
+            fonts = fonts,
+            nowPlaying = resolveNowPlayingLayout(
+                document.nowPlaying,
+                progressTokens = DefaultProgressTokens.copy(
+                    trackColor = colors.progressTrack,
+                    activeColor = colors.progressActive,
+                    labelStyle = typography.caption,
                 ),
-                customFontUris = base.fonts.customFontUris,
             ),
         )
     }

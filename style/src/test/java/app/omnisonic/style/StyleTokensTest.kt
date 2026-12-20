@@ -39,8 +39,10 @@ class StyleTokensTest {
         assertThat(spacingValues).isInOrder()
 
         val layout = tokens.layout
-        assertThat(layout.gridColumnsPortrait).isAtLeast(1)
-        assertThat(layout.gridColumnsLandscape).isAtLeast(layout.gridColumnsPortrait)
+        val albums = tokens.library.albums
+        assertThat(albums.portrait.columns).isAtLeast(1)
+        assertThat(albums.landscape.columns).isAtLeast(albums.portrait.columns)
+        assertThat(albums.portrait.spacing.value).isAtLeast(0f)
         assertThat(layout.bottomBarHeight.value).isGreaterThan(0f)
         assertThat(layout.railWidth.value).isGreaterThan(0f)
         assertThat(tokens.imagery.gridAspectRatio).isGreaterThan(0f)
@@ -155,13 +157,11 @@ class StyleTokensTest {
     }
 
     @Test
-    fun orientationSelectsNavigationLabelModeAndGridColumns() {
+    fun orientationSelectsNavigationAndLabelMode() {
         val layout = DefaultStyleTokens.layout
 
         assertThat(layout.navigationFor(isLandscape = false)).isEqualTo(NavigationLayout.BOTTOM_BAR)
         assertThat(layout.navigationFor(isLandscape = true)).isEqualTo(NavigationLayout.RAIL)
-        assertThat(layout.gridColumnsFor(isLandscape = false)).isEqualTo(layout.gridColumnsPortrait)
-        assertThat(layout.gridColumnsFor(isLandscape = true)).isEqualTo(layout.gridColumnsLandscape)
         assertThat(layout.labelModeFor(isLandscape = false)).isEqualTo(NavigationLabelMode.ALL)
         assertThat(layout.labelModeFor(isLandscape = true)).isEqualTo(NavigationLabelMode.ALL)
     }
@@ -517,9 +517,15 @@ class StyleTokensTest {
         assertThat(
             LegibilityShield.scrimAlpha(0.1f, 0.05f, manualScrimAlpha = 0.2f, autoShieldEnabled = true),
         ).isEqualTo(0.2f)
+        // Same colours, reachable target: the shield does darken a bright backdrop.
+        assertThat(
+            LegibilityShield.scrimAlpha(0.9f, 1f, manualScrimAlpha = 0.2f, autoShieldEnabled = true),
+        ).isGreaterThan(0.2f)
+        // No alpha reaches 40:1 here, so the manual floor passes through instead of
+        // darkening the backdrop for a ratio that arithmetic still misses.
         assertThat(
             LegibilityShield.scrimAlpha(0.9f, 1f, 0.2f, autoShieldEnabled = true, minContrast = 40f),
-        ).isEqualTo(1f)
+        ).isEqualTo(0.2f)
         assertThat(LegibilityShield.scrimAlpha(0.1f, 0.9f, manualScrimAlpha = 2f, autoShieldEnabled = false))
             .isEqualTo(1f)
         assertThat(LegibilityShield.scrimAlpha(0.1f, 0.9f, manualScrimAlpha = -1f, autoShieldEnabled = false))

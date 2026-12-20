@@ -47,6 +47,7 @@ progress/
 
 # Agent memory / study (keep out of app repo)
 .agents/
+.opencode/
 reference/
 dex/
 

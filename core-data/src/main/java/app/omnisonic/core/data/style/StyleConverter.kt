@@ -699,7 +699,10 @@ object StyleConverter {
             }
             when (name) {
                 "play" -> StyleControlButton(PlayerAction.PLAY_PAUSE)
-                "favorite" -> StyleControlButton(PlayerAction.FAVORITE)
+                "favorite" -> {
+                    issues.warn(itemPath, "button action '$name' is not supported (D-89); not carried over")
+                    null
+                }
                 else -> {
                     issues.warn(itemPath, "button action '$name' is not evidenced; not carried over")
                     null

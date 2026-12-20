@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.update
 @HiltViewModel
 class NowPlayingViewModel @Inject constructor(
     private val controller: PlaybackController,
+    private val metadata: NowPlayingMetadataSource = NowPlayingMetadataSource.NONE,
 ) : ViewModel() {
 
     val state: StateFlow<NowPlayingUiState> = combine(
@@ -33,6 +34,18 @@ class NowPlayingViewModel @Inject constructor(
             SharingStarted.Eagerly,
             NowPlayingUiState.from(controller.playerState.value, controller.queueState.value),
         )
+
+    /**
+     * TODO 8b (F-21): album title of the current entry through the song→album
+     * link, keyed by the entry's server identity and deduplicated before the
+     * lookup (T8B-03/T8B-04); null when there is no current entry or no linked
+     * album (renders empty in templates).
+     */
+    val albumTitle: StateFlow<String?> = currentEntryAlbum(
+        metadata,
+        controller.playerState,
+        controller.queueState,
+    ).stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     fun togglePlayPause() = controller.playOrPause()
 
@@ -49,6 +62,16 @@ class NowPlayingViewModel @Inject constructor(
         }
         controller.seekTo(target)
     }
+
+    /** Relative seek for the SEEK_BACK_10/SEEK_FORWARD_10 slots (D-89). */
+    fun seekBy(deltaMs: Long) = seekTo(state.value.positionMs + deltaMs)
+
+    /**
+     * STOP is the only destructive transport command (D-89): it clears the
+     * queue, so the UI dispatches it only after its confirmation, never from a
+     * bare slot click.
+     */
+    fun stop() = controller.stop()
 
     fun toggleShuffle() = controller.setShuffleEnabled(!state.value.shuffleEnabled)
 

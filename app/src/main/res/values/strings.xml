@@ -4,4 +4,11 @@
     <string name="home_empty_action">Set up a provider</string>
     <string name="a11y_go_to_tab">Go to %1$s</string>
     <string name="placeholder_screen_body">This screen lands in a later phase.</string>
+    <string name="style_offer_title">Make it your style</string>
+    <string name="style_offer_body">Choose a style to make Omnisonic look and feel like yours. You can open the Style editor any time in Settings.</string>
+    <string name="style_offer_open">Open Style editor</string>
+    <string name="style_offer_open_a11y">Open the Style editor</string>
+    <string name="style_offer_dismiss">Not now</string>
+    <string name="style_offer_dismiss_a11y">Dismiss the style offer</string>
+    <string name="style_offer_state">One-time offer</string>
 </resources>

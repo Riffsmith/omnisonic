@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import app.omnisonic.core.data.sync.OutboxSyncControl
@@ -33,6 +34,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // D-120: one deliberate edge-to-edge host policy. The window reaches every
+        // physical edge on API 29+; non-player content keeps its own bar insets.
+        enableEdgeToEdge()
         handleIntent(intent)
         setContent {
             val request by openDownloads.collectAsState()

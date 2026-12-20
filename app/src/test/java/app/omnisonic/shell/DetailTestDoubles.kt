@@ -48,11 +48,15 @@ internal class EmptyDetailSource : DetailSource {
 
 internal class NoopPlaybackController(
     queue: QueueState = QueueState(),
+    player: PlayerCoreState = PlayerCoreState(),
 ) : PlaybackController {
 
-    private val playerStateFlow = MutableStateFlow(PlayerCoreState())
+    val playerStateFlow = MutableStateFlow(player)
+    val queueStateFlow = MutableStateFlow(queue)
 
-    override val queueState: StateFlow<QueueState> = MutableStateFlow(queue)
+    val queueStateValue: QueueState get() = queueStateFlow.value
+
+    override val queueState: StateFlow<QueueState> = queueStateFlow
 
     override val playerState: StateFlow<PlayerCoreState> = playerStateFlow
 

@@ -12,11 +12,14 @@ import app.omnisonic.playback.api.queue.PlaybackQueueEntry
 import app.omnisonic.playback.api.queue.RepeatMode
 import app.omnisonic.style.OmnisonicTheme
 import app.omnisonic.style.ObservableStyleTokenSource
+import app.omnisonic.style.StyleTokens
 import com.github.takahirom.roborazzi.captureRoboImage
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import javax.inject.Inject
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -33,7 +36,7 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @HiltAndroidTest
-@Config(application = HiltTestApplication::class, sdk = [34], qualifiers = "w411dp-h891dp-420dpi")
+@Config(application = HiltTestApplication::class, sdk = [34], qualifiers = "w411dp-h891dp-night-420dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PlayerScreensGoldenTest {
 
@@ -51,6 +54,14 @@ class PlayerScreensGoldenTest {
         hiltRule.inject()
     }
 
+    /**
+     * The profile load is asynchronous, so `collectAsState(initial = tokens())`
+     * can capture the dark fallback on one run and the resolved profile on the
+     * next. Await the first resolved emission so the golden is deterministic and
+     * shows the resolved theme, not whichever frame won the race.
+     */
+    private fun resolvedTokens(): StyleTokens = runBlocking { styleTokenSource.tokenFlow.first() }
+
     private fun queueEntry(id: Long, title: String) = PlaybackQueueEntry(
         providerId = 1,
         externalId = "ext-$id",
@@ -62,8 +73,9 @@ class PlayerScreensGoldenTest {
 
     @Test
     fun nowPlayingPortrait() {
+        val tokens = resolvedTokens()
         composeRule.setContent {
-            OmnisonicTheme(source = styleTokenSource) {
+            OmnisonicTheme(tokens = tokens) {
                 NowPlayingScreen(
                     state = NowPlayingUiState(
                         entry = NowPlayingEntry(
@@ -96,8 +108,9 @@ class PlayerScreensGoldenTest {
 
     @Test
     fun queuePortrait() {
+        val tokens = resolvedTokens()
         composeRule.setContent {
-            OmnisonicTheme(source = styleTokenSource) {
+            OmnisonicTheme(tokens = tokens) {
                 QueueScreen(
                     state = QueueUiState(
                         rows = listOf(

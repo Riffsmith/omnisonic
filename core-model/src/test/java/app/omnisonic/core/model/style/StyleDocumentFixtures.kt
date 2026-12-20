@@ -47,7 +47,8 @@ internal fun fullStyleDocument(): StyleDocument = StyleDocument(
         compact = StyleCompactPlayer(
             blocks = listOf(
                 NowPlayingBlock(NowPlayingBlockKind.ARTWORK),
-                NowPlayingBlock(NowPlayingBlockKind.CONTROLS, visible = false),
+                NowPlayingBlock(NowPlayingBlockKind.CONTROLS),
+                NowPlayingBlock(NowPlayingBlockKind.TITLE, visible = false),
             ),
             buttons = listOf(
                 StyleControlButton(PlayerAction.PREVIOUS),
@@ -68,12 +69,27 @@ internal fun fullStyleDocument(): StyleDocument = StyleDocument(
             progress = StyleProgress(
                 appearance = ProgressAppearance.HAIRLINE,
                 heightDp = 1f,
-                showRemainingTime = true,
+                showRemainingTime = false,
             ),
+            // T8A-02: the compact surface has no independent fixed top bar; the
+            // custom top bar below is the expanded portrait one.
         ),
         expanded = OrientationPair(
-            portrait = StyleExpandedPlayer(blocks = listOf(NowPlayingBlock(NowPlayingBlockKind.ARTWORK))),
-            landscape = StyleExpandedPlayer(blocks = listOf(NowPlayingBlock(NowPlayingBlockKind.QUEUE))),
+            portrait = StyleExpandedPlayer(
+                blocks = listOf(
+                    NowPlayingBlock(NowPlayingBlockKind.ARTWORK),
+                    NowPlayingBlock(NowPlayingBlockKind.CONTROLS),
+                ),
+                topBar = StyleTopBar(
+                    text = StyleTextBlocks(subtitle = StyleTextBlock(template = "%artist%", alignment = TextAlignment.END)),
+                ),
+            ),
+            landscape = StyleExpandedPlayer(
+                blocks = listOf(
+                    NowPlayingBlock(NowPlayingBlockKind.QUEUE),
+                    NowPlayingBlock(NowPlayingBlockKind.CONTROLS),
+                ),
+            ),
         ),
         background = StyleBackdrop(
             extent = BackdropExtent.FULL_SCREEN,

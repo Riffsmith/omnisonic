@@ -10,6 +10,7 @@ import app.omnisonic.core.model.log.LogSink
 import app.omnisonic.core.model.log.OmnisonicLogger
 import app.omnisonic.core.model.style.CornerRoundness
 import app.omnisonic.core.model.style.DarkMode
+import app.omnisonic.core.model.style.ProgressAppearance
 import app.omnisonic.core.model.style.StyleApp
 import app.omnisonic.core.model.style.StyleDocument
 import app.omnisonic.core.model.style.StyleEffects
@@ -21,12 +22,15 @@ import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -103,17 +107,19 @@ class StyleMutationCoordinatorTest {
         newId: StyleIdGenerator = StyleIdGenerator { baseId, now, attempt ->
             "copy-$baseId-$now-$attempt"
         },
+        assets: Map<String, String> = mapOf("default.json" to baseText()),
+        defaultStyleId: String = "default",
     ): Graph {
         val repository = StyleRepository(
             stylesDir = stylesDir(),
-            assets = MapStyleAssets(mapOf("default.json" to baseText())),
+            assets = MapStyleAssets(assets),
             logger = logger,
             replace = replace,
         )
         val store = StyleProfileStore(
             dataStore = dataStore,
             repository = repository,
-            resolver = StyleProfileResolver(repository, "default", logger),
+            resolver = StyleProfileResolver(repository, defaultStyleId, logger),
             logger = logger,
         )
         return Graph(
@@ -125,7 +131,7 @@ class StyleMutationCoordinatorTest {
                 profileStore = store,
                 derivations = derivations,
                 logger = logger,
-                defaultStyleId = "default",
+                defaultStyleId = defaultStyleId,
                 clock = clock,
                 newId = newId,
             ),
@@ -285,7 +291,8 @@ class StyleMutationCoordinatorTest {
         val graph = graph()
         createMine(graph, activate = true)
 
-        assertThat(graph.coordinator.delete("mine")).isEqualTo(StyleMutationResult.Deleted("mine"))
+        assertThat(graph.coordinator.delete("mine"))
+            .isEqualTo(StyleMutationResult.Deleted("mine", wasActive = true))
 
         assertThat(storedFile("mine").exists()).isFalse()
         assertThat(graph.store.activeId.first()).isNull()
@@ -293,6 +300,64 @@ class StyleMutationCoordinatorTest {
         val resolved = graph.store.activeProfile.first() as StyleProfileState.Resolved
         assertThat(resolved.document).isEqualTo(baseDocument)
     }
+
+    @Test
+    fun `deleting an active externally missing file completes deletion after cleanup`(): Unit = runTest {
+        val graph = graph()
+        createMine(graph, activate = true)
+        assertThat(graph.repository.delete("mine")).isEqualTo(StyleDeleteOutcome.Deleted("mine"))
+
+        val result = graph.coordinator.delete("mine")
+
+        assertThat(result).isEqualTo(StyleMutationResult.Deleted("mine", wasActive = true))
+        assertThat(storedFile("mine").exists()).isFalse()
+        assertThat(graph.store.activeId.first()).isNull()
+        assertThat(graph.derivations.baseOf("mine")).isNull()
+        val resolved = graph.store.activeProfile.first() as StyleProfileState.Resolved
+        assertThat(resolved.document).isEqualTo(baseDocument)
+    }
+
+    @Test
+    fun `deleting an inactive externally missing file stays not found`(): Unit = runTest {
+        val graph = graph()
+        createMine(graph, activate = true)
+        graph.coordinator.create(userDocument(id = "other", name = "Other"), "default")
+        assertThat(graph.repository.delete("other")).isEqualTo(StyleDeleteOutcome.Deleted("other"))
+
+        val result = graph.coordinator.delete("other")
+
+        assertThat(result).isEqualTo(StyleMutationResult.NotFound("other"))
+        assertThat(storedFile("other").exists()).isFalse()
+        assertThat(graph.store.activeId.first()).isEqualTo("mine")
+        assertThat(graph.derivations.baseOf("other")).isNull()
+        assertThat(graph.derivations.baseOf("mine")).isEqualTo("default")
+        val resolved = graph.store.activeProfile.first() as StyleProfileState.Resolved
+        assertThat(resolved.document.id).isEqualTo("mine")
+    }
+
+    @Test
+    fun `deleting an active externally missing file keeps a derivation cleanup failure partial`(): Unit =
+        runTest {
+            val derivations = ClearFailingDerivationStore(
+                FileStyleDerivationStore(File(tempDir, "clear-failure.json")),
+            )
+            val graph = graph(derivations = derivations)
+            createMine(graph, activate = true)
+            assertThat(graph.repository.delete("mine")).isEqualTo(StyleDeleteOutcome.Deleted("mine"))
+
+            val result = graph.coordinator.delete("mine")
+
+            val partial = result as StyleMutationResult.Partial
+            assertThat(partial.id).isEqualTo("mine")
+            assertThat(partial.fileRemoved).isTrue()
+            assertThat(partial.wasActive).isTrue()
+            assertThat(partial.detail).contains("derivation entry could not be cleared")
+            assertThat(storedFile("mine").exists()).isFalse()
+            assertThat(graph.store.activeId.first()).isNull()
+            assertThat(graph.derivations.baseOf("mine")).isEqualTo("default")
+            val resolved = graph.store.activeProfile.first() as StyleProfileState.Resolved
+            assertThat(resolved.document).isEqualTo(baseDocument)
+        }
 
     @Test
     fun `an active-id read failure aborts the delete before any file or derivation change`(): Unit =
@@ -343,7 +408,7 @@ class StyleMutationCoordinatorTest {
             assertThat(graph.derivations.set("broken", "default")).isTrue()
 
             assertThat(graph.coordinator.deleteDamaged("broken"))
-                .isEqualTo(StyleMutationResult.Deleted("broken"))
+                .isEqualTo(StyleMutationResult.Deleted("broken", wasActive = true))
 
             assertThat(broken.exists()).isFalse()
             assertThat(graph.store.activeId.first()).isNull()
@@ -404,6 +469,34 @@ class StyleMutationCoordinatorTest {
             val reread = graph.repository.read("broken") as StyleReadResult.Loaded
             assertThat(reread.document).isEqualTo(baseDocument.copy(id = "broken"))
         }
+
+    @Test
+    fun `recovery reset reads the shipped default when its user shadow is damaged`() = runBlocking {
+        val defaultId = "builtin-default"
+        val shippedDefault = baseDocument.copy(id = defaultId, name = "Shipped Default")
+        val shippedText = (StyleWriter.write(shippedDefault) as StyleWriteResult.Written).text
+        val graph = graph(
+            assets = mapOf("$defaultId.json" to shippedText),
+            defaultStyleId = defaultId,
+        )
+        val damaged = storedFile(defaultId).apply {
+            parentFile?.mkdirs()
+            writeText("{ damaged shadow")
+        }
+
+        val result = graph.coordinator.resetDamagedToDefault(defaultId)
+
+        val saved = result as StyleMutationResult.Saved
+        val expected = shippedDefault
+        assertThat(saved.document).isEqualTo(expected)
+        assertThat(saved.derivationBaseId).isEqualTo(defaultId)
+        assertThat(damaged.readText())
+            .isEqualTo((StyleWriter.write(expected) as StyleWriteResult.Written).text)
+        val reread = graph.repository.read(defaultId) as StyleReadResult.Loaded
+        assertThat(reread.origin).isEqualTo(StyleOrigin.USER)
+        assertThat(reread.document).isEqualTo(expected)
+        assertThat(graph.derivations.baseOf(defaultId)).isEqualTo(defaultId)
+    }
 
     @Test
     fun `raw export returns the exact stored bytes without decoding or writing`(): Unit =
@@ -556,30 +649,162 @@ class StyleMutationCoordinatorTest {
     }
 
     @Test
-    fun `two styles may share a name and identity is the id`(): Unit = runBlocking {
+    fun `reset with an explicit base restores from that base, records it and logs no fallback`(): Unit =
+        runBlocking {
+            val altDocument = StyleDocument(
+                id = "alt",
+                name = "Alt",
+                app = StyleApp(darkMode = DarkMode.DARK, cornerScale = CornerRoundness.LARGE),
+            )
+            val altText = (StyleWriter.write(altDocument) as StyleWriteResult.Written).text
+            val graph = graph(assets = mapOf("default.json" to baseText(), "alt.json" to altText))
+            val created = createMine(graph)
+            warnings.clear()
+
+            val result = graph.coordinator.reset(
+                "mine",
+                created.revision,
+                StyleResetScope.All,
+                baseId = "alt",
+            )
+
+            val saved = result as StyleMutationResult.Saved
+            assertThat(saved.document.app.cornerScale).isEqualTo(CornerRoundness.LARGE)
+            // The recorded derivation base is set on copy (D-82), not rewritten by a reset.
+            assertThat(graph.derivations.baseOf("mine")).isEqualTo("default")
+            assertThat(warnings.filter { it.contains("no derivation base") }).isEmpty()
+        }
+
+    @Test
+    fun `reset with an unavailable explicit base fails and writes nothing`(): Unit = runBlocking {
+        val graph = graph()
+        val created = createMine(graph)
+
+        val result = graph.coordinator.reset(
+            "mine",
+            created.revision,
+            StyleResetScope.All,
+            baseId = "missing",
+        )
+
+        assertThat(result).isInstanceOf(StyleMutationResult.Failed::class.java)
+        assertThat((graph.repository.read("mine") as StyleReadResult.Loaded).document)
+            .isEqualTo(created.document)
+        assertThat(graph.derivations.baseOf("mine")).isEqualTo("default")
+    }
+
+    @Test
+    fun `reset with an explicit base still refuses a built-in id and a stale revision`(): Unit =
+        runBlocking {
+            val graph = graph()
+            val builtInRevision = styleRevisionOf(
+                (graph.repository.read("default") as StyleReadResult.Loaded).document,
+            )!!
+
+            assertThat(
+                graph.coordinator.reset("default", builtInRevision, StyleResetScope.All, baseId = "default"),
+            ).isInstanceOf(StyleMutationResult.Rejected::class.java)
+
+            val created = createMine(graph)
+            graph.coordinator.update("mine", created.revision) { it.copy(name = "New") }
+            val stale = graph.coordinator.reset(
+                "mine",
+                created.revision,
+                StyleResetScope.All,
+                baseId = "default",
+            )
+            assertThat(stale).isInstanceOf(StyleMutationResult.StaleStyle::class.java)
+            assertThat((graph.repository.read("mine") as StyleReadResult.Loaded).document.name)
+                .isEqualTo("New")
+        }
+
+    @Test
+    fun `recordedDerivationBaseFor returns the raw entry or null and defaultBaseId exposes the default`(): Unit =
+        runBlocking {
+            val graph = graph()
+
+            assertThat(graph.coordinator.recordedDerivationBaseFor("mine")).isNull()
+            assertThat(graph.coordinator.defaultBaseId()).isEqualTo("default")
+            // An unreadable source resolves to null, never to a guessed base.
+            assertThat(graph.coordinator.derivationBaseFor("mine")).isNull()
+
+            createMine(graph)
+
+            assertThat(graph.coordinator.recordedDerivationBaseFor("mine")).isEqualTo("default")
+            assertThat(graph.coordinator.derivationBaseFor("mine")).isEqualTo("default")
+        }
+
+    @Test
+    fun `a duplicate name is rejected at create and nothing is committed`(): Unit = runBlocking {
         val graph = graph()
         graph.coordinator.create(userDocument(id = "one", name = "Same"), "default")
+
         val second = graph.coordinator.create(userDocument(id = "two", name = "Same"), "default")
-            as StyleMutationResult.Saved
 
-        assertThat(second.savedAsCopy).isFalse()
+        val rejected = second as StyleMutationResult.Rejected
+        assertThat(rejected.errors.first().path).isEqualTo("name")
+        assertThat(graph.repository.read("two")).isInstanceOf(StyleReadResult.NotFound::class.java)
         assertThat(graph.repository.list().filter { it.name == "Same" }.map { it.id })
-            .containsExactly("one", "two")
-        assertThat((graph.repository.read("one") as StyleReadResult.Loaded).document.name)
-            .isEqualTo("Same")
-        assertThat((graph.repository.read("two") as StyleReadResult.Loaded).document.name)
-            .isEqualTo("Same")
+            .containsExactly("one")
 
-        assertThat(graph.coordinator.switch("two"))
-            .isEqualTo(StyleMutationResult.Switched("two"))
-        assertThat(graph.store.activeId.first()).isEqualTo("two")
-
-        assertThat(graph.coordinator.delete("one"))
-            .isEqualTo(StyleMutationResult.Deleted("one"))
-        assertThat((graph.repository.read("two") as StyleReadResult.Loaded).document.name)
-            .isEqualTo("Same")
-        assertThat(graph.store.activeId.first()).isEqualTo("two")
+        // Identity stays the id: the surviving style is untouched and still switchable.
+        assertThat(graph.coordinator.switch("one"))
+            .isEqualTo(StyleMutationResult.Switched("one"))
+        assertThat(graph.store.activeId.first()).isEqualTo("one")
     }
+
+    @Test
+    fun `name uniqueness is case-insensitive and includes built-in names`(): Unit = runBlocking {
+        val graph = graph()
+
+        val shadow = graph.coordinator.create(userDocument(id = "x", name = "DEFAULT"), "default")
+
+        assertThat(shadow).isInstanceOf(StyleMutationResult.Rejected::class.java)
+        assertThat(graph.repository.read("x")).isInstanceOf(StyleReadResult.NotFound::class.java)
+
+        val created = createMine(graph)
+        val renamed = graph.coordinator.update("mine", created.revision) { it.copy(name = "default") }
+        assertThat(renamed).isInstanceOf(StyleMutationResult.Rejected::class.java)
+        assertThat((graph.repository.read("mine") as StyleReadResult.Loaded).document.name)
+            .isEqualTo("Mine")
+    }
+
+    @Test
+    fun `a rename colliding with another user style is rejected inside the mutex`(): Unit =
+        runBlocking {
+            val graph = graph()
+            val created = createMine(graph)
+            graph.coordinator.create(userDocument(id = "other", name = "Other"), "default")
+
+            val result = graph.coordinator.update("mine", created.revision) { it.copy(name = "oThEr") }
+
+            assertThat(result).isInstanceOf(StyleMutationResult.Rejected::class.java)
+            assertThat((graph.repository.read("mine") as StyleReadResult.Loaded).document.name)
+                .isEqualTo("Mine")
+        }
+
+    @Test
+    fun `two concurrent creates with the same name yield exactly one committed style`(): Unit =
+        runBlocking {
+            val graph = graph()
+
+            val results = coroutineScope {
+                listOf(
+                    async { graph.coordinator.create(userDocument(id = "one", name = "Race"), "default") },
+                    async { graph.coordinator.create(userDocument(id = "two", name = "RACE"), "default") },
+                    async { graph.coordinator.create(userDocument(id = "three", name = "Race"), "default") },
+                ).awaitAll()
+            }
+
+            val saved = results.filterIsInstance<StyleMutationResult.Saved>()
+            val rejected = results.filterIsInstance<StyleMutationResult.Rejected>()
+            assertThat(saved).hasSize(1)
+            assertThat(rejected).hasSize(2)
+            assertThat(rejected.flatMap { it.errors }.map { it.path }).containsExactly("name", "name")
+            assertThat(graph.repository.list().filter { it.name.equals("Race", ignoreCase = true) }.map { it.id })
+                .containsExactly(saved.single().id)
+            assertThat(storedNames().filter { it != "default.json" }).hasSize(1)
+        }
 
     @Test
     fun `duplicate gets a fresh id, copies the document and records the base`(): Unit = runBlocking {
@@ -659,11 +884,15 @@ class StyleMutationCoordinatorTest {
         val graph = graph(derivations = derivations)
 
         val importJob = async(Dispatchers.IO) {
-            graph.coordinator.importWrite(userDocument(id = "imported"))
+            graph.coordinator.importWrite(userDocument(id = "imported", name = "Imported"))
         }
         derivations.firstSetStarted.await()
         val restoreJob = async(Dispatchers.IO) {
-            graph.coordinator.restoreWrite(userDocument(id = "restored"), "default", activate = false)
+            graph.coordinator.restoreWrite(
+                userDocument(id = "restored", name = "Restored"),
+                "default",
+                activate = false,
+            )
         }
         delay(200)
         assertThat(restoreJob.isCompleted).isFalse()
@@ -690,7 +919,7 @@ class StyleMutationCoordinatorTest {
 
         val failing = graph(dataStore = FailingWriteDataStore())
         val partial = failing.coordinator.restoreWrite(
-            userDocument(id = "saved-inactive"),
+            userDocument(id = "saved-inactive", name = "Saved Inactive"),
             "default",
             activate = true,
         )
@@ -716,6 +945,37 @@ class StyleMutationCoordinatorTest {
     }
 
     @Test
+    fun `malformed derivation metadata refuses set and clear without replacing the file`() {
+        val file = File(tempDir, "malformed-metadata.json")
+        val malformed = "{ definitely not valid json"
+        file.writeText(malformed)
+        val store = FileStyleDerivationStore(file)
+
+        assertThat(store.entries()).isEmpty()
+        assertThat(store.set("mine", "default")).isFalse()
+        assertThat(store.clear("mine")).isFalse()
+        assertThat(file.readText()).isEqualTo(malformed)
+        assertThat(file.parentFile!!.listFiles()!!.map { it.name }).containsExactly(file.name)
+    }
+
+    @Test
+    fun `a derivation metadata read failure refuses set and clear without replacing the file`() {
+        val file = File(tempDir, "unreadable-metadata.json")
+        val original = "{\"mine\":\"default\",\"other\":\"builtin-large-cover\"}\n"
+        file.writeText(original)
+        val store = FileStyleDerivationStore(
+            file,
+            readText = { throw IOException("metadata read failed") },
+        )
+
+        assertThat(store.entries()).isEmpty()
+        assertThat(store.set("new", "default")).isFalse()
+        assertThat(store.clear("mine")).isFalse()
+        assertThat(file.readText()).isEqualTo(original)
+        assertThat(file.parentFile!!.listFiles()!!.map { it.name }).containsExactly(file.name)
+    }
+
+    @Test
     fun `a process restart reads the last committed document and its base`(): Unit = runBlocking {
         val metadata = File(tempDir, "restart-metadata.json")
         val first = graph(derivations = FileStyleDerivationStore(metadata))
@@ -730,6 +990,190 @@ class StyleMutationCoordinatorTest {
         assertThat(restarted.derivations.baseOf("mine")).isEqualTo("default")
         assertThat(restarted.coordinator.update("mine", created.revision) { it.copy(name = "Old") })
             .isInstanceOf(StyleMutationResult.StaleStyle::class.java)
+    }
+
+    @Test
+    fun `deleting a user shadow of a built-in reports the removed file when the pointer write fails`() =
+        runBlocking {
+            val pointer = FailingWriteDataStore(
+                mutablePreferencesOf(stringPreferencesKey("style.active_id") to "default"),
+            )
+            val graph = graph(dataStore = pointer)
+            assertThat(
+                graph.repository.write(userDocument(id = "default", name = "Shadow")),
+            ).isInstanceOf(StyleWriteOutcome.Written::class.java)
+            assertThat((graph.repository.read("default") as StyleReadResult.Loaded).origin)
+                .isEqualTo(StyleOrigin.USER)
+
+            val result = graph.coordinator.delete("default")
+
+            // A repository read after the deletion resolves the built-in asset, so
+            // it cannot decide whether the user file was removed; the typed outcome
+            // must carry that fact instead.
+            val partial = result as StyleMutationResult.Partial
+            assertThat(partial.fileRemoved).isTrue()
+            assertThat(partial.wasActive).isTrue()
+            assertThat(partial.detail).contains("active pointer")
+            assertThat(storedFile("default").exists()).isFalse()
+            assertThat(graph.repository.userFileExists("default")).isFalse()
+            val builtIn = graph.repository.read("default") as StyleReadResult.Loaded
+            assertThat(builtIn.origin).isEqualTo(StyleOrigin.BUILT_IN)
+            assertThat(builtIn.document).isEqualTo(baseDocument)
+            assertThat(graph.store.activeId.first()).isEqualTo("default")
+        }
+
+    @Test
+    fun `deleting an inactive user shadow of a built-in removes only the shadow file`() = runBlocking {
+        val graph = graph()
+        assertThat(
+            graph.repository.write(userDocument(id = "default", name = "Shadow")),
+        ).isInstanceOf(StyleWriteOutcome.Written::class.java)
+
+        assertThat(graph.coordinator.delete("default"))
+            .isEqualTo(StyleMutationResult.Deleted("default", wasActive = false))
+
+        assertThat(graph.repository.userFileExists("default")).isFalse()
+        assertThat((graph.repository.read("default") as StyleReadResult.Loaded).origin)
+            .isEqualTo(StyleOrigin.BUILT_IN)
+        assertThat(graph.store.activeId.first()).isNull()
+    }
+
+    @Test
+    fun `an active-only reset refuses a style the pointer moved away from and writes nothing`() =
+        runBlocking {
+            val graph = graph()
+            val a = graph.coordinator.create(
+                userDocument(id = "a", name = "A", cornerScale = CornerRoundness.LARGE),
+                "default",
+                activate = true,
+            ) as StyleMutationResult.Saved
+            graph.coordinator.create(userDocument(id = "b", name = "B"), "default")
+            val before = (graph.repository.read("a") as StyleReadResult.Loaded).document
+
+            assertThat(graph.coordinator.switch("b"))
+                .isEqualTo(StyleMutationResult.Switched("b"))
+            val stale = graph.coordinator.reset(
+                "a",
+                a.revision,
+                StyleResetScope.All,
+                "default",
+                requireActive = true,
+            )
+
+            assertThat(stale).isInstanceOf(StyleMutationResult.Failed::class.java)
+            assertThat((stale as StyleMutationResult.Failed).detail).contains("no longer the active")
+            assertThat((graph.repository.read("a") as StyleReadResult.Loaded).document)
+                .isEqualTo(before)
+            assertThat(graph.coordinator.recordedDerivationBaseFor("a")).isEqualTo("default")
+
+            val activeRevision =
+                styleRevisionOf((graph.repository.read("b") as StyleReadResult.Loaded).document)!!
+            assertThat(
+                graph.coordinator.reset(
+                    "b",
+                    activeRevision,
+                    StyleResetScope.All,
+                    "default",
+                    requireActive = true,
+                ),
+            ).isInstanceOf(StyleMutationResult.Saved::class.java)
+        }
+
+    @Test
+    fun `import refuses a free id whose name another user style owns`(): Unit = runBlocking {
+        val graph = graph()
+        graph.coordinator.create(userDocument(id = "one", name = "Same"), "default")
+
+        val result = graph.coordinator.importWrite(userDocument(id = "two", name = "same"))
+
+        assertThat(result).isInstanceOf(StyleMutationResult.Rejected::class.java)
+        assertThat((result as StyleMutationResult.Rejected).errors.first().path).isEqualTo("name")
+        assertThat(storedFile("two").exists()).isFalse()
+        assertThat(graph.derivations.baseOf("two")).isNull()
+        assertThat(graph.store.activeId.first()).isNull()
+        assertThat(graph.repository.list().filter { it.name.equals("same", ignoreCase = true) }.map { it.id })
+            .containsExactly("one")
+    }
+
+    @Test
+    fun `import refuses a name a built-in already owns`() = runBlocking {
+        val graph = graph()
+
+        val result = graph.coordinator.importWrite(userDocument(id = "free", name = "Default"))
+
+        assertThat(result).isInstanceOf(StyleMutationResult.Rejected::class.java)
+        assertThat((result as StyleMutationResult.Rejected).errors.first().path).isEqualTo("name")
+        assertThat(storedFile("free").exists()).isFalse()
+        assertThat(graph.store.activeId.first()).isNull()
+    }
+
+    @Test
+    fun `restore refuses another style's name and leaves files and pointer unchanged`() = runBlocking {
+        val graph = graph()
+        createMine(graph, activate = true)
+        graph.coordinator.create(userDocument(id = "other", name = "Other"), "default")
+        val mineBefore = (graph.repository.read("mine") as StyleReadResult.Loaded).document
+
+        val result = graph.coordinator.restoreWrite(
+            userDocument(id = "other", name = "mInE"),
+            "default",
+            activate = false,
+        )
+
+        assertThat(result).isInstanceOf(StyleMutationResult.Rejected::class.java)
+        assertThat((result as StyleMutationResult.Rejected).errors.first().path).isEqualTo("name")
+        assertThat((graph.repository.read("other") as StyleReadResult.Loaded).document.name)
+            .isEqualTo("Other")
+        assertThat((graph.repository.read("mine") as StyleReadResult.Loaded).document)
+            .isEqualTo(mineBefore)
+        assertThat(graph.store.activeId.first()).isEqualTo("mine")
+    }
+
+    @Test
+    fun `restore of its own style keeps the name without a name issue`() = runBlocking {
+        val graph = graph()
+        val created = createMine(graph, activate = true)
+        val storedBytes = storedFile("mine").readText()
+
+        // The same document under its own id is the restoration that legitimately
+        // owns the name; the uniqueness rule must not reject it.
+        val restored = graph.coordinator.restoreWrite(created.document, "default", activate = true)
+
+        assertThat(restored).isInstanceOf(StyleMutationResult.Saved::class.java)
+        val saved = restored as StyleMutationResult.Saved
+        assertThat(saved.id).isEqualTo("mine")
+        assertThat(saved.unchanged).isTrue()
+        assertThat(saved.savedAsCopy).isFalse()
+        assertThat(storedFile("mine").readText()).isEqualTo(storedBytes)
+        assertThat(storedNames()).containsExactly("mine.json")
+        assertThat(graph.repository.list().count { it.name.equals("Mine", ignoreCase = true) })
+            .isEqualTo(1)
+        assertThat(graph.store.activeId.first()).isEqualTo("mine")
+    }
+
+    @Test
+    fun `two concurrent imports of one name yield exactly one committed style`() = runBlocking {
+        val graph = graph()
+
+        val results = coroutineScope {
+            listOf(
+                async(Dispatchers.IO) {
+                    graph.coordinator.importWrite(userDocument(id = "one", name = "Imported"))
+                },
+                async(Dispatchers.IO) {
+                    graph.coordinator.importWrite(userDocument(id = "two", name = "imported"))
+                },
+            ).awaitAll()
+        }
+
+        assertThat(results.filterIsInstance<StyleMutationResult.Saved>()).hasSize(1)
+        val rejected = results.filterIsInstance<StyleMutationResult.Rejected>()
+        assertThat(rejected).hasSize(1)
+        assertThat(rejected.single().errors.first().path).isEqualTo("name")
+        assertThat(storedNames()).hasSize(1)
+        assertThat(graph.repository.list().count { it.name.equals("Imported", ignoreCase = true) })
+            .isEqualTo(1)
+        assertThat(graph.store.activeId.first()).isNull()
     }
 
     private class MapStyleAssets(private val contents: Map<String, String>) : StyleAssetSource {
@@ -783,6 +1227,72 @@ class StyleMutationCoordinatorTest {
             state.value = next
             return next
         }
+    }
+
+    /**
+     * T8D-02: the compact progress rule is a write-path rule, not only a decode
+     * one. The editor has no progress command, so this drives the closest real
+     * write seam the editor's commands use — `update` — and asserts the indexed
+     * rejection with no write and byte-identical stored styles.
+     */
+    @Test
+    fun `a forced compact slider edit is rejected with no write and unchanged bytes`(): Unit =
+        runBlocking {
+            val graph = graph()
+            val created = createMine(graph)
+            val priorText = storedFile("mine").readText()
+
+            val result = graph.coordinator.update("mine", created.revision) { document ->
+                document.copy(
+                    nowPlaying = document.nowPlaying.copy(
+                        compact = document.nowPlaying.compact.copy(
+                            progress = document.nowPlaying.compact.progress.copy(
+                                appearance = ProgressAppearance.SLIDER,
+                            ),
+                        ),
+                    ),
+                )
+            }
+
+            assertThat(result).isInstanceOf(StyleMutationResult.Rejected::class.java)
+            assertThat((result as StyleMutationResult.Rejected).errors.map { it.path })
+                .contains("nowPlaying.compact.progress.appearance")
+            assertThat(storedFile("mine").readText()).isEqualTo(priorText)
+            assertThat((graph.repository.read("mine") as StyleReadResult.Loaded).document)
+                .isEqualTo(created.document)
+            assertThat(storedNames()).containsExactly("mine.json")
+        }
+
+    @Test
+    fun `a forced compact remaining-time edit is rejected with no write`(): Unit = runBlocking {
+        val graph = graph()
+        val created = createMine(graph)
+        val priorText = storedFile("mine").readText()
+
+        val result = graph.coordinator.update("mine", created.revision) { document ->
+            document.copy(
+                nowPlaying = document.nowPlaying.copy(
+                    compact = document.nowPlaying.compact.copy(
+                        progress = document.nowPlaying.compact.progress.copy(
+                            showRemainingTime = true,
+                        ),
+                    ),
+                ),
+            )
+        }
+
+        assertThat(result).isInstanceOf(StyleMutationResult.Rejected::class.java)
+        assertThat((result as StyleMutationResult.Rejected).errors.map { it.path })
+            .contains("nowPlaying.compact.progress.showRemainingTime")
+        assertThat(storedFile("mine").readText()).isEqualTo(priorText)
+        assertThat((graph.repository.read("mine") as StyleReadResult.Loaded).document)
+            .isEqualTo(created.document)
+    }
+
+    private class ClearFailingDerivationStore(
+        private val delegate: StyleDerivationStore,
+    ) : StyleDerivationStore by delegate {
+        override fun clear(customId: String): Boolean = false
     }
 
     /**

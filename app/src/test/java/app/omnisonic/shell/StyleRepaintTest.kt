@@ -52,7 +52,10 @@ class StyleRepaintTest {
     @Composable
     private fun ColumnsProbe() {
         val tokens = OmnisonicTheme.tokens
-        Text("portrait=${tokens.layout.gridColumnsPortrait} landscape=${tokens.layout.gridColumnsLandscape}")
+        Text(
+            "portrait=${tokens.library.albums.portrait.columns} " +
+                "landscape=${tokens.library.albums.landscape.columns}",
+        )
     }
 
     @Test
@@ -107,8 +110,8 @@ class StyleRepaintTest {
         composeRule.setContent { OmnisonicTheme(source(documents)) { ColumnsProbe() } }
 
         composeRule.onNodeWithText(
-            "portrait=${DefaultStyleTokens.layout.gridColumnsPortrait} " +
-                "landscape=${DefaultStyleTokens.layout.gridColumnsLandscape}",
+            "portrait=${DefaultStyleTokens.library.albums.portrait.columns} " +
+                "landscape=${DefaultStyleTokens.library.albums.landscape.columns}",
         ).assertExists()
 
         documents.value = document("builtin-tablet-wide")
@@ -152,8 +155,8 @@ class StyleRepaintTest {
         composeRule.setContent { OmnisonicTheme { ColumnsProbe() } }
 
         composeRule.onNodeWithText(
-            "portrait=${DefaultStyleTokens.layout.gridColumnsPortrait} " +
-                "landscape=${DefaultStyleTokens.layout.gridColumnsLandscape}",
+            "portrait=${DefaultStyleTokens.library.albums.portrait.columns} " +
+                "landscape=${DefaultStyleTokens.library.albums.landscape.columns}",
         ).assertExists()
     }
 }

@@ -89,7 +89,7 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 | `columns` | `OrientationPair<Int>` | portrait `3`, landscape `5` |
 | `spacingDp` | `OrientationPair<Float>` | portrait `8`, landscape `8` |
 
-- [VERIFIED — source] The 3/5 defaults equal `LayoutTokens.gridColumnsPortrait`/`gridColumnsLandscape` and `gridSpacing`; TODO 7b reads these pairs instead of the single per-orientation token.
+- [VERIFIED — source] `:style` resolves each list's pair into `ResolvedLibraryLayout` (`ResolvedListGeometry` columns + spacing per orientation); the built-in document's 3/5 columns and 8/8 spacing are its own values, and no global grid token exists (D-121).
 - [INFERRED] Every list type carries the pair, including the song list, because TODO 7b requires "every list type has a pair" and a later display-mode change can consume the same shape without a schema bump.
 
 ### 1.5 `nowPlaying`
@@ -108,6 +108,7 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 | `buttons` | `List<StyleControlButton>` | previous, play/pause (default, medium), next |
 | `text` | `StyleTextBlocks` | title `%title%`, subtitle `%artist%` |
 | `progress` | `StyleProgress` | hairline, `2f` dp, no remaining time |
+| `topBar` | `StyleTopBar` | `StyleTopBar()` (see below) |
 
 `StyleExpandedPlayer`:
 
@@ -117,18 +118,23 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 | `buttons` | `List<StyleControlButton>` | shuffle, previous, play/pause (filled, large), next, repeat |
 | `text` | `StyleTextBlocks` | title `%title%` centred, 2 lines; subtitle `%artist%` centred, 1 line |
 | `progress` | `StyleProgress` | slider, `4f` dp, remaining time shown |
+| `topBar` | `StyleTopBar` | `StyleTopBar()` (see below) |
 
-`NowPlayingBlock`: `kind` (`NowPlayingBlockKind`, default `ARTWORK`), `visible` (`Boolean`, default `true`).
+`NowPlayingBlock`: `kind` (`NowPlayingBlockKind`, default `ARTWORK`), `visible` (`Boolean`, default `true`). The kind is the block's stable unique key (D-110): a duplicate kind rejects at decode with its indexed path (F-19), and an unknown kind rejects via the closed enum vocabulary — there is no warn-and-drop for block kinds.
 
-`StyleControlButton`: `action` (`PlayerAction`, default `NONE`), `style` (`ControlButtonStyle`, default `DEFAULT`), `size` (`ControlButtonSize`, default `MEDIUM`).
+`StyleTopBar`: `text` (`StyleTextBlocks`, default title `%title%`/start/1 line, subtitle `%artist%`/start/1 line). The fixed top bar lives outside the block list, so its text is independent of the TITLE/SUBTITLE blocks (`style-nowplaying.md` §Blocks).
 
-`StyleTextBlock`: `template` (`String`, default `""`), `alignment` (`TextAlignment`, default `START`), `maxLines` (`Int`, default `1`).
+`StyleControlButton`: `action` (`PlayerAction`, default `NONE`), `style` (`ControlButtonStyle`, default `DEFAULT`), `size` (`ControlButtonSize`, default `MEDIUM`). [VERIFIED — source/test, TODO 8c] `action` is limited to `PlayerActionRegistry.SUPPORTED_ACTIONS` (`NONE`, `PLAY_PAUSE`, `PREVIOUS`, `NEXT`, `SHUFFLE`, `REPEAT`, `SEEK_BACK_10`, `SEEK_FORWARD_10`, `OPEN_QUEUE`, `OPEN_LYRICS`, `STOP` — D-89); `FAVORITE`/`SLEEP_TIMER` stay decodable enum values but reject semantic validation at their indexed `.action` path, and a duplicate non-`NONE` action in one list rejects there too (`style-nowplaying.md` §3).
+
+`StyleTextBlock`: `template` (`String`, default `""`), `alignment` (`TextAlignment`, default `START`), `maxLines` (`Int`, default `1`). [VERIFIED — source/test, TODO 8b] `template` carries the exact grammar of `style-nowplaying.md` §2.1 — literal text plus `%title%`/`%artist%`/`%album%`, `%%` literal — validated at decode by `StyleTemplate.validate` with the `<...>.template` path; the 0..256 length bound is decoder policy (§5).
 
 `StyleProgress`: `appearance` (`ProgressAppearance`, default `SLIDER`), `heightDp` (`Float`, default `4f`), `showRemainingTime` (`Boolean`, default `false`).
 
-- [VERIFIED — source] The default block and button orders match the implemented screens: `NowPlayingScreen` draws art, title/artist, seek, shuffle/previous/play/next/repeat, then queue/lyrics; `MiniPlayerBar` draws art, title/artist, previous/play/next and a bottom progress hairline. TODO 8a/8c consume these lists so the default style renders today's layout without a conditional.
+- [VERIFIED — source, TODO 8d] The document keeps the single `heightDp` field and its `0..64` decode range; **resolution** clamps that value into the render range of the selected appearance (hairline `1..8` dp, slider `1..64` dp, `ProgressTokens` in `:style`). The clamps are presentation policy with no schema presence, so they can change without a `schemaVersion` bump. Colours and label typography are not document fields: they come from the existing `colors.progressTrack`/`colors.progressActive` and `typography.caption` roles (`style-nowplaying.md` §4).
+
+- [VERIFIED — source] The default block and button orders match the implemented screens: `NowPlayingScreen` draws art, title/artist, seek, shuffle/previous/play/next/repeat, then queue/lyrics; `MiniPlayerBar` draws art, title/artist, previous/play/next and a bottom progress hairline. TODO 8a's resolved layout consumes these lists, so the default style renders today's layout without a conditional.
 - [VERIFIED — source/test, TODO 4R1/D-105] The now-playing *fidelity* defaults were corrected to the shipped screens (F-02): the compact play/pause is `DEFAULT`/`MEDIUM` because the mini bar uses plain `IconButton`s, which is also why compact text stays start-aligned at one line and compact progress keeps `showRemainingTime = false`; the expanded composition centres a two-line title and one-line subtitle and always shows remaining time, while expanded play/pause stays `FILLED`/`LARGE` (the shipped `FilledIconButton` is enlarged). `StyleOrientationTest.now-playing defaults match the shipped mini-player and player screens` pins these values; built-in assets use the same corrected values.
-- [INFERRED] Blocks intentionally describe major areas only; per-block params (template, button slots, progress styling, background) live in dedicated fields so a block entry stays a stable ordering unit. Duplicate/unknown block ids and placeholder validation are TODO 8a/8b.
+- [VERIFIED — source/test, TODO 8a] Blocks intentionally describe major areas only; per-block params (template, button slots, progress styling, background) live in dedicated fields so a block entry stays a stable ordering unit. Decode rejects a duplicate block kind with an indexed path (`nowPlaying.expanded.portrait.blocks[3]: duplicate block kind 'QUEUE'; …`) and an unknown kind with the closed-vocabulary error — no warn-and-drop (F-19, D-64/D-68 with no exception). Semantic validation (D-90, RQ-10 = A) additionally requires, in the compact composition and in each expanded orientation, a visible `CONTROLS` block and a `PLAY_PAUSE` button slot; a violation rejects the whole document at `nowPlaying.<composition>.blocks` / `.buttons`, so write, import and restore inherit it because they all re-decode. The placeholder/template grammar shipped with TODO 8b (§2.1 of `style-nowplaying.md`): every `text`/`topBar.text` block's `template` is validated at decode like the D-90 rules, so write, import and restore inherit it the same way. TODO 8c adds the action rules (§3 of `style-nowplaying.md`): a button action outside `PlayerActionRegistry.SUPPORTED_ACTIONS` (`FAVORITE`, `SLEEP_TIMER`) rejects at its indexed `.action` path, and a duplicate non-`NONE` action rejects there too (first occurrence named); repeated `NONE` slots stay valid.
 
 ### 1.6 Backdrop layers
 
@@ -221,6 +227,7 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 - [VERIFIED — source/test] **Numbers:** the tree adapter yields `Double` for every JSON number. `Int` fields accept only integral values (`2` and `2.0` both decode; `2.5` is `expected an integer`).
 - [VERIFIED — source/test] **Backdrop layers** dispatch on the required `kind` token; each kind validates its own key set plus `kind`, `alpha`, `blend`. A present `background` requires a non-empty `layers` array.
 - [VERIFIED — source/test] **Enum values decode by constant name only** (`ColorSource.entries`, `PlayerAction.entries`, …). No ordinal, lowercase alias or third-party spelling is accepted.
+- [VERIFIED — source/test, TODO 8b] **Template strings** are validated at decode wherever a `text` block appears (`nowPlaying.*.text.*` and `nowPlaying.*.topBar.text.*`): length 0..256, then the grammar scan — `%%` is a literal, `%name%` must name one of `%title%`/`%artist%`/`%album%`, and an unterminated `%` rejects (§5). Because the writer re-decodes its output, an invalid template fails `StyleWriter.write` as a whole.
 - [VERIFIED — source/test] Unknown keys are read past and dropped: the decoder constructs the document from known keys only, so `app.mystery` disappears while its warning stays.
 - [VERIFIED — source] Decoding is pure, deterministic and I/O-free: the same text yields the same document, warnings and errors in the same order; no Android type is referenced.
 - [VERIFIED — source] Document order of the decoded result follows the envelope (`id`, `name`, `app`, `home`, `pages`, `nowPlaying`), so `firstMessage` is stable across runs.
@@ -240,6 +247,14 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 | `must not be blank` | `name: must not be blank` |
 | `expected a #RRGGBB or #AARRGGBB colour, got '<value>'` | `app.seedColor: …` |
 | `at least one layer is required` | `nowPlaying.background.layers: …` |
+| `duplicate block kind '<KIND>'; each kind appears at most once (first at [n])` | `nowPlaying.expanded.portrait.blocks[3]: …` |
+| `unknown placeholder '%<name>%'; expected one of %title%, %artist%, %album%` | `nowPlaying.compact.text.subtitle.template: …` |
+| `unterminated placeholder: the '%' at position <i> has no closing '%'` | `nowPlaying.expanded.portrait.topBar.text.title.template: …` |
+| `template length <n> is out of range 0..256` | `nowPlaying.compact.text.title.template: …` |
+| `requires a visible CONTROLS block so play/pause stays reachable (D-90)` | `nowPlaying.compact.blocks: …` |
+| `requires a PLAY_PAUSE slot in the visible CONTROLS block (D-90)` | `nowPlaying.compact.buttons: …` |
+| `action '<ACTION>' is not supported (D-89)` | `nowPlaying.compact.buttons[1].action: action 'FAVORITE' is not supported (D-89)` |
+| `duplicate action '<ACTION>'; each non-NONE action appears at most once (first at [n])` | `nowPlaying.compact.buttons[2].action: …` |
 | `malformed JSON: <parser message>` | `$: malformed JSON: …` |
 | `unknown key dropped` (warning) | `app.effects.mystery: unknown key dropped` |
 
@@ -252,6 +267,7 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 | `app.effects.overlayAlpha` | 0..1 |
 | `app.effects.tiltParallaxMaxOffsetDp` | 0..64 |
 | `…text.title/subtitle.maxLines` | 1..4 |
+| `…text.title/subtitle.template` (incl. `topBar.text.*`) length | 0..256 |
 | `…progress.heightDp` | 0..64 |
 | layer `alpha`, gradient `artTint`, grain `density`, vignette `strength`, mesh `intensity` | 0..1 |
 | album-art `scale` | 0.1..4 |
@@ -267,7 +283,7 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 [VERIFIED — source/test] `StyleWriter.write(document)` returns `StyleWriteResult.Written(text)` or `.Failed(errors)`, and `StyleNormalizer.normalize(text)` is the text entry point (decode → document → writer) returning the same result type. Serialization uses Moshi's `JsonWriter` over a `Buffer` with `setIndent("  ")` and `setSerializeNulls(true)`, so indent, escaping and the closing brace do not depend on the platform or on map iteration order (`style-format.md` §3.4, D-64/D-69).
 
 - [VERIFIED — source] **Envelope order** is `schemaVersion`, `id`, `name`, `app`, `home`, `pages`, `nowPlaying`.
-- [VERIFIED — source] **Per-section order** is fixed by the writer's call order: `app` = `colorSource`, `seedColor`, `darkMode`, `colorPalette`, `colorContrast`, `cornerScale`, `fontFamilies` (`title`, `body`, `lyrics`, `nav`), `effects` (`quality`, `progressiveBlur`, `overlayAlpha`, `legibilityShield`, `artColorFollowing`, `audioReactive`, `tiltParallax`, `tiltParallaxMaxOffsetDp`); `home.sections[]` = `section`, `visible`; `pages` = `albums`, `artists`, `genres`, `songs`, `playlists`, each with `columns`, `spacingDp`, each pair `portrait`, `landscape`; `nowPlaying` = `compact`, `expanded`, `background`, the expanded pair `portrait`, `landscape`, a player `blocks`, `buttons`, `text`, `progress`, a block `kind`, `visible`, a button `action`, `style`, `size`, a text block `template`, `alignment`, `maxLines`, `progress` `appearance`, `heightDp`, `showRemainingTime`, a backdrop `extent`, `layers`, and a layer `kind`, its kind-specific fields, `alpha`, `blend`.
+- [VERIFIED — source] **Per-section order** is fixed by the writer's call order: `app` = `colorSource`, `seedColor`, `darkMode`, `colorPalette`, `colorContrast`, `cornerScale`, `fontFamilies` (`title`, `body`, `lyrics`, `nav`), `effects` (`quality`, `progressiveBlur`, `overlayAlpha`, `legibilityShield`, `artColorFollowing`, `audioReactive`, `tiltParallax`, `tiltParallaxMaxOffsetDp`); `home.sections[]` = `section`, `visible`; `pages` = `albums`, `artists`, `genres`, `songs`, `playlists`, each with `columns`, `spacingDp`, each pair `portrait`, `landscape`; `nowPlaying` = `compact`, `expanded`, `background`, the expanded pair `portrait`, `landscape`, a player `blocks`, `buttons`, `text`, `progress`, `topBar` (`text` with the two text blocks), a block `kind`, `visible`, a button `action`, `style`, `size`, a text block `template`, `alignment`, `maxLines`, `progress` `appearance`, `heightDp`, `showRemainingTime`, a backdrop `extent`, `layers`, and a layer `kind`, its kind-specific fields, `alpha`, `blend`.
 - [VERIFIED — source] **Fully resolved:** every field of every section is written, including defaults and every list element's complete object. An empty list is written as `[]`; a `null` `fontFamilies.*` or `background` is written as `null` rather than omitted, because a null font family means the platform default and a null background means the resolver's default stack.
 - [VERIFIED — source/test] **Numbers:** `Int` fields are written as integers. A `Float` field is written as the shortest decimal that reads back as the same float (`Float.toString()`, trailing `.0` removed) and emitted through a decimal number value so `JsonWriter` writes those digits instead of re-formatting a `Double`. Fractions stay fractions (`0.05`, `7.5`, `1.25`) and integral floats lose the suffix (`20`, `12`, `2`).
 - [VERIFIED — source/test] **Indent and newline:** two spaces per depth and exactly one trailing `\n` after the closing brace.

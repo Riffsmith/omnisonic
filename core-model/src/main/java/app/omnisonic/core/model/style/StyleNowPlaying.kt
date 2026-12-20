@@ -22,6 +22,7 @@ data class StyleCompactPlayer(
         appearance = ProgressAppearance.HAIRLINE,
         heightDp = 2f,
     ),
+    val topBar: StyleTopBar = StyleTopBar(),
 ) {
     companion object {
         val DEFAULT_BLOCKS: List<NowPlayingBlock> = listOf(
@@ -53,6 +54,7 @@ data class StyleExpandedPlayer(
     val text: StyleTextBlocks = DEFAULT_TEXT,
     /** The shipped player always shows elapsed and remaining time (D-105). */
     val progress: StyleProgress = StyleProgress(showRemainingTime = true),
+    val topBar: StyleTopBar = StyleTopBar(),
 ) {
     companion object {
         val DEFAULT_BLOCKS: List<NowPlayingBlock> = listOf(
@@ -96,6 +98,16 @@ data class NowPlayingBlock(
 )
 
 enum class NowPlayingBlockKind { ARTWORK, TITLE, SUBTITLE, PROGRESS, CONTROLS, QUEUE, LYRICS }
+
+/**
+ * The fixed top bar, defined outside the block list so it is independent of
+ * the TITLE/SUBTITLE blocks (`docs/omnisonic/style/style-nowplaying.md` §Blocks).
+ * Its default text matches the shipped top rows: one start-aligned `%title%`
+ * line and one `%artist%` line on both the mini player and the player screen.
+ */
+data class StyleTopBar(
+    val text: StyleTextBlocks = StyleTextBlocks(),
+)
 
 data class StyleControlButton(
     val action: PlayerAction = PlayerAction.NONE,

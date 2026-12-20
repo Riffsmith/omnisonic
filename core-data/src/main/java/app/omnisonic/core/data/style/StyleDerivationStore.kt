@@ -41,6 +41,7 @@ class FileStyleDerivationStore(
     private val replace: (temp: File, target: File) -> Boolean = { temp, target ->
         temp.renameTo(target)
     },
+    private val readText: () -> String = { file.readText(Charsets.UTF_8) },
 ) : StyleDerivationStore {
 
     private val adapter: JsonAdapter<Map<String, String>> =
@@ -50,29 +51,34 @@ class FileStyleDerivationStore(
 
     override fun baseOf(customId: String): String? = entries()[customId]
 
-    override fun entries(): Map<String, String> {
-        if (!file.isFile) return emptyMap()
+    override fun entries(): Map<String, String> = readEntries() ?: emptyMap()
+
+    private fun readEntries(): Map<String, String>? {
+        if (!file.exists()) return emptyMap()
+        if (!file.isFile) return null
         val text = try {
-            file.readText(Charsets.UTF_8)
+            readText()
         } catch (failure: IOException) {
-            return emptyMap()
+            return null
         } catch (failure: SecurityException) {
-            return emptyMap()
+            return null
         }
         return try {
-            adapter.fromJson(text) ?: emptyMap()
+            adapter.fromJson(text)
         } catch (failure: IOException) {
-            emptyMap()
+            null
         } catch (failure: JsonDataException) {
-            emptyMap()
+            null
         }
     }
 
-    override fun set(customId: String, baseId: String): Boolean =
-        commit(entries() + (customId to baseId))
+    override fun set(customId: String, baseId: String): Boolean {
+        val current = readEntries() ?: return false
+        return commit(current + (customId to baseId))
+    }
 
     override fun clear(customId: String): Boolean {
-        val current = entries()
+        val current = readEntries() ?: return false
         if (customId !in current) return true
         return commit(current - customId)
     }

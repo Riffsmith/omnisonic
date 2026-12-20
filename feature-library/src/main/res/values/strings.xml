@@ -16,6 +16,13 @@
     <string name="library_load_more_failed">Some items could not be loaded.</string>
 
     <string name="library_hub_recent_plays">Recent plays</string>
+
+    <string name="home_section_recently_played">Recently played</string>
+    <string name="home_section_recently_added">Recently added</string>
+    <string name="home_section_most_played">Most played</string>
+    <string name="home_section_favorites">Favorites</string>
+    <string name="home_nothing_yet">Nothing to show yet. Play or favorite something and it will appear here.</string>
+    <string name="home_all_hidden">Every Home section is hidden for this style.</string>
     <string name="history_title">Recent plays</string>
     <string name="history_empty">Nothing played yet. Plays you listen to will show up here.</string>
     <string name="history_skipped">Skipped</string>
@@ -88,6 +95,13 @@
     <string name="now_playing_empty_body">Pick something from your library and it will start right here.</string>
     <string name="now_playing_open_library">Open library</string>
     <string name="now_playing_seek">Seek</string>
+    <string name="now_playing_more_actions">More actions</string>
+    <string name="now_playing_seek_back">Seek back 10 seconds</string>
+    <string name="now_playing_seek_forward">Seek forward 10 seconds</string>
+    <string name="now_playing_stop_and_clear_queue">Stop and clear queue</string>
+    <string name="now_playing_stop_confirmation_title">Stop playback?</string>
+    <string name="now_playing_stop_confirmation_body">Playback stops and the queue is cleared.</string>
+    <string name="now_playing_cancel">Cancel</string>
 
     <string name="mini_player_expand">Expand player</string>
 

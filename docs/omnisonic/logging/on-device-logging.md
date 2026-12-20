@@ -143,8 +143,12 @@ Beyond the pre-existing provider/sync/outbox/HTTP lifecycle lines:
 - **Navigation and user actions** — `AppEventLog` records `navigation -> <route>`
   and `user action: <name>` for tab taps, the player sheet's open/collapse/
   queue/library actions, queue back, and the mini-player transport buttons.
-  Routes and action names only; never media titles, search text or queue
-  contents.
+  Every default compact transport action emits exactly one event
+  (`mini-player:toggle`, `mini-player:previous`, `mini-player:next`) and
+  dispatches exactly one playback command: the shell owns the command
+  (`PlayerActionCommands`) and the app's callbacks are the event seam only
+  (T8R-C2). Routes and action names only; never media titles, search text or
+  queue contents.
 - **Playback transport** — `PlaybackControllerImpl` records play/stop/pause/
   resume, seek target, speed/pitch, skip, jump, repeat/shuffle, queue edits and
   snapshot restore. IDs, indexes and counts only; never song metadata.

@@ -2,6 +2,13 @@ package app.omnisonic.feature.settings.styleeditor
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.omnisonic.core.data.backup.BackupDocumentSink
+import app.omnisonic.core.data.style.SafStyleImportSource
+import app.omnisonic.core.data.style.StyleExportResult
+import app.omnisonic.core.data.style.StyleImportOrigin
+import app.omnisonic.core.data.style.StyleImportResult
+import app.omnisonic.core.data.style.StyleImportService
+import app.omnisonic.core.data.style.StyleImportSource
 import app.omnisonic.core.data.style.StyleMutationCoordinator
 import app.omnisonic.core.data.style.StyleMutationResult
 import app.omnisonic.core.data.style.StyleOrigin
@@ -11,16 +18,45 @@ import app.omnisonic.core.data.style.StyleProfileStore
 import app.omnisonic.core.data.style.StyleRawResult
 import app.omnisonic.core.data.style.StyleReadResult
 import app.omnisonic.core.data.style.StyleRepository
+import app.omnisonic.core.data.style.StyleResetScope
+import app.omnisonic.core.data.style.StyleRevision
+import app.omnisonic.core.data.style.StyleSection
+import app.omnisonic.core.data.style.isOwnershipRefusal
 import app.omnisonic.core.data.style.styleRevisionOf
+import app.omnisonic.core.model.style.ColorContrast
+import app.omnisonic.core.model.style.ColorPalette
+import app.omnisonic.core.model.style.ColorSource
+import app.omnisonic.core.model.style.CornerRoundness
+import app.omnisonic.core.model.style.HomeSection
+import app.omnisonic.core.model.style.NowPlayingBlockKind
+import app.omnisonic.core.model.style.QualityTier
+import app.omnisonic.core.model.style.StyleApp
+import app.omnisonic.core.model.style.StyleDocument
+import app.omnisonic.core.model.style.StyleFontFamilies
+import app.omnisonic.core.model.style.StyleTemplatePlaceholder
+import app.omnisonic.core.model.style.nowPlayingSemanticIssues
+import app.omnisonic.style.ColorSeed
 import app.omnisonic.style.DefaultStyleTokens
 import app.omnisonic.style.ObservableStyleTokenSource
+import app.omnisonic.style.StyleTokenResolver
+import app.omnisonic.style.LibraryList
 import app.omnisonic.style.StyleTokens
+import app.omnisonic.style.columnsFor
+import app.omnisonic.style.resolveHomeLayout
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -82,6 +118,17 @@ enum class StyleEditorCommandKind {
     RECOVERY_DELETE,
     RECOVERY_RESET,
     RECOVERY_EXPORT,
+    RESET_ALL,
+    RESET_SCREEN,
+    INSERT_TEMPLATE,
+    MOVE_BLOCK,
+    SET_BLOCK_VISIBLE,
+    INSERT_BLOCK,
+    RESET_BLOCK,
+    RESET_BUTTON,
+    MOVE_SECTION,
+    SET_SECTION_VISIBLE,
+    SET_LIBRARY_COLUMNS,
 }
 
 /** What the confirmation dialog in front of a permanent action will do. */
@@ -109,12 +156,16 @@ enum class StyleEditorFallbackReason { DAMAGED_SELECTION, DELETED_SELECTION }
 
 /**
  * A duplicate or rename that did not land, with the coordinator's own detail.
- * The screen renders it as "not applied", never as a silent success.
+ * The screen renders it as "not applied", never as a silent success. [partial]
+ * marks a `Partial` outcome: the style file may have committed while a companion
+ * step (derivation metadata, pointer) failed, so the copy can exist without
+ * being active and the failure text must not claim "nothing was added".
  */
 data class StyleEditorCommandFailure(
     val kind: StyleEditorCommandKind,
     val styleId: String,
     val message: String,
+    val partial: Boolean = false,
 )
 
 /**
@@ -142,18 +193,59 @@ data class StyleEditorStylesState(
     val rawExport: StyleEditorRawExport? = null,
 )
 
+/** Why a hub notice is shown: a stale target or a write that did not land. */
+enum class StyleEditorHubNoticeKind { STALE, FAILED }
+
+/**
+ * A hub-level notice for an undo/reset outcome that did not land (D-118 Q17,
+ * review §10 copy). `STALE` asks to reload or keep editing; `FAILED` keeps the
+ * previous style applied.
+ */
+data class StyleEditorHubNotice(
+    val kind: StyleEditorHubNoticeKind,
+    val message: String,
+)
+
+/** One base-style option of the Reset all dialog: a shipped built-in. */
+data class StyleEditorBaseOption(
+    val id: String,
+    val name: String,
+)
+
+/**
+ * D-118 Q16: the Reset all confirmation (review §10 copy). [recordedBaseId] is
+ * the recorded derived built-in the dialog names; when it is `null` the
+ * derivation metadata is missing and the user must explicitly pick one of
+ * [baseOptions] — the application default first — before anything is applied.
+ * [selectedBaseId] is the base the confirm will reset to.
+ */
+data class StyleEditorResetAllDialog(
+    val styleId: String,
+    val revision: StyleRevision,
+    val styleName: String,
+    val recordedBaseId: String?,
+    val baseOptions: List<StyleEditorBaseOption>,
+    val selectedBaseId: String,
+)
+
 /**
  * Hub state for the active style: its name and the live preview tokens read
  * from the same profile-backed source the app theme follows, so the preview
  * repaints with the store (D-79/D-80). Scoped to the `styleEditor` back stack
  * entry by the shell, so the hub and every area sub-screen share one session
- * (D-114 Q1 back chain).
+ * (D-114 Q1 back chain). TODO 5d adds the session Undo affordance, the hub
+ * notice and the Reset all state (D-118).
  */
 data class StyleEditorHubState(
     val activeStyleName: String? = null,
     val previewTokens: StyleTokens = DefaultStyleTokens,
     val undoAvailable: Boolean = false,
     val areas: List<StyleEditorArea> = EditorAreas,
+    val notice: StyleEditorHubNotice? = null,
+    val resetAllAvailable: Boolean = false,
+    val resetAllPending: Boolean = false,
+    val resetAllDialog: StyleEditorResetAllDialog? = null,
+    val resetAllFailure: StyleEditorCommandFailure? = null,
 )
 
 private val EditorAreas: List<StyleEditorArea> = StyleEditorArea.entries.toList()
@@ -164,13 +256,126 @@ class StyleEditorViewModel @Inject constructor(
     tokenSource: ObservableStyleTokenSource,
     private val repository: StyleRepository,
     private val coordinator: StyleMutationCoordinator,
+    // T8E2-003: document reads and writes are file I/O; they never run on Main.
+    @StyleEditorIo private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
     private val session = StyleEditorSession()
 
     private val commands = StyleEditorCommands(repository, coordinator, session)
 
+    /**
+     * TODO 5e: the bounded, strict-UTF-8 import pipeline, and the only seam the
+     * Import/export area writes through. It uses the route's document I/O
+     * dispatcher, so reading a picked file never runs on Main.
+     */
+    private val importService = StyleImportService(
+        coordinator = coordinator,
+        defaultStyleId = coordinator.defaultBaseId(),
+        ioDispatcher = ioDispatcher,
+    )
+
+    private val importBusy = MutableStateFlow(false)
+
+    private val exportBusy = MutableStateFlow(false)
+
+    private val importReport = MutableStateFlow<StyleEditorImportReport?>(null)
+
+    private val importFailure = MutableStateFlow<StyleEditorImportFailure?>(null)
+
+    private val importUseFailure = MutableStateFlow<String?>(null)
+
+    private val exportMessage = MutableStateFlow<String?>(null)
+
+    private val exportFailure = MutableStateFlow<String?>(null)
+
+        /** One Advanced read: the export text or its typed read failure. */
+    private data class AdvancedRead(
+        val document: StyleEditorAdvancedDocument?,
+        val failure: String?,
+    )
+
+    /**
+     * TODO 5f/D-104: the Advanced view's document is exactly
+     * `exportNormalized`'s text, refreshed after every committed write. It is
+     * never edited here and never re-serialized. The read runs only while
+     * something observes [advancedState], so an editor screen that never opens
+     * Advanced does no extra document I/O.
+     */
+    private val advancedRead: Flow<AdvancedRead> = profileStore.activeProfile
+        .map { profile ->
+            val id = (profile as? StyleProfileState.Resolved)?.document?.id
+            if (id == null) {
+                AdvancedRead(document = null, failure = null)
+            } else {
+                when (val export = coordinator.exportNormalized(id)) {
+                    is StyleExportResult.Exported -> AdvancedRead(
+                        document = StyleEditorAdvancedDocument(
+                            styleId = export.id,
+                            styleName = export.name,
+                            text = export.text,
+                        ),
+                        failure = null,
+                    )
+
+                    else -> AdvancedRead(
+                        document = null,
+                        failure = exportFailureFor(export, id),
+                    )
+                }
+            }
+        }
+        .flowOn(ioDispatcher)
+
+
+    /**
+     * The session's committed-write count (TODO 8e2): a no-op reset must not add
+     * an Undo entry, so a test asserts this counter directly instead of
+     * inferring it from the repository write count.
+     */
+    internal val sessionUndoCount: StateFlow<Int> = session.undoCount
+
     private val pendingStyleId = MutableStateFlow<String?>(null)
+
+    private val hubNotice = MutableStateFlow<StyleEditorHubNotice?>(null)
+
+    private val undoPending = MutableStateFlow(false)
+
+    private val resetAllDialog = MutableStateFlow<StyleEditorResetAllDialog?>(null)
+
+    private val resetAllPending = MutableStateFlow(false)
+
+    private val resetAllFailure = MutableStateFlow<StyleEditorCommandFailure?>(null)
+
+    init {
+        // D-118 Q17: an externally observed active change drops the session
+        // Undo stack. The session's own pick and the auto-copy switch clear it
+        // explicitly as well; this watcher covers changes from anywhere else
+        // (another screen, a restore, a delete-active that cleared the pointer).
+        viewModelScope.launch {
+            var previousId: String? = null
+            var initialized = false
+            profileStore.activeId.collect { id ->
+                if (initialized && id != previousId) {
+                    // The session's own D-116 Q6 auto-copy switch is not an
+                    // external change; it must not drop the entry the auto-copy
+                    // records right after.
+                    val owned = id != null && session.consumeOwnedActiveId(id)
+                    if (!owned) {
+                        session.clear()
+                        resetAllDialog.value = null
+                        resetAllFailure.value = null
+                        // A transition to null is the delete-active pointer clear;
+                        // the notice set by confirm() must survive it. Only a new
+                        // selection (non-null id) retires the notice.
+                        if (id != null) deletedActiveStyle.value = false
+                    }
+                }
+                previousId = id
+                initialized = true
+            }
+        }
+    }
 
     private val switchFailure = MutableStateFlow<StyleEditorSwitchFailure?>(null)
 
@@ -186,18 +391,86 @@ class StyleEditorViewModel @Inject constructor(
 
     private val rawExport = MutableStateFlow<StyleEditorRawExport?>(null)
 
+    private val appearancePending = MutableStateFlow<StyleEditorAppearanceField?>(null)
+
+    private val appearanceFailure = MutableStateFlow<StyleEditorAppearanceFailure?>(null)
+
+    private val appearanceScreenPending = MutableStateFlow(false)
+
+    private val appearanceScreenFailure = MutableStateFlow<StyleEditorCommandFailure?>(null)
+
+    private val backgroundPending = MutableStateFlow<StyleEditorBackgroundField?>(null)
+
+    /**
+     * T8R-E5: a reset is deciding whether it has anything to write. It holds
+     * this instead of [backgroundPending] so the no-op path never publishes a
+     * pending field, and a second click still cannot start a concurrent reset.
+     */
+    private var backgroundResetInFlight = false
+
+    private val backgroundFailure = MutableStateFlow<StyleEditorBackgroundFailure?>(null)
+
+    private val templateInsertFailure = MutableStateFlow<StyleEditorCommandFailure?>(null)
+
+    private val homePending = MutableStateFlow(false)
+
+    private val homeFailure = MutableStateFlow<StyleEditorCommandFailure?>(null)
+
+    private val libraryPending = MutableStateFlow(false)
+
+    private val libraryFailure = MutableStateFlow<StyleEditorCommandFailure?>(null)
+
+    private val nowPlayingSurface = MutableStateFlow(StyleEditorPlayerSurface.COMPACT)
+
+    private val nowPlayingPending = MutableStateFlow(false)
+
+    private val nowPlayingFailure = MutableStateFlow<StyleEditorCommandFailure?>(null)
+
+    /**
+     * TODO 8b: an editor insert-at-caret is in flight (consumed by the 8f2 area
+     * screen). T8R-F3: it shares the one Now-playing operation gate, so a
+     * layout command and a template insert can never enter concurrently.
+     */
+    val templateInsertInFlight: StateFlow<Boolean> = nowPlayingPending
+
+    /** TODO 8b: the typed failure of the last template insert, if it did not land. */
+    val templateInsertFailureFlow: StateFlow<StyleEditorCommandFailure?> = templateInsertFailure
+
     /** Set when a delete removed the style the store was pointing at. */
     private val deletedActiveStyle = MutableStateFlow(false)
 
     val hubState: StateFlow<StyleEditorHubState> = combine(
-        profileStore.activeProfile,
-        tokenSource.tokenFlow,
-        session.undoCount,
-    ) { profile, tokens, undoCount ->
+        listOf(
+            profileStore.activeProfile,
+            tokenSource.tokenFlow,
+            session.undoCount,
+            repository.changes,
+            hubNotice,
+            resetAllDialog,
+            resetAllPending,
+            resetAllFailure,
+        ),
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val profile = values[0] as StyleProfileState
+        @Suppress("UNCHECKED_CAST")
+        val tokens = values[1] as StyleTokens
+        val undoCount = values[2] as Int
+        val notice = values[4] as StyleEditorHubNotice?
+        val dialog = values[5] as StyleEditorResetAllDialog?
+        val resetPending = values[6] as Boolean
+        val resetFailure = values[7] as StyleEditorCommandFailure?
+        val active = profile as? StyleProfileState.Resolved
+        val activeId = active?.document?.id
         StyleEditorHubState(
-            activeStyleName = (profile as? StyleProfileState.Resolved)?.document?.name,
+            activeStyleName = active?.document?.name,
             previewTokens = tokens,
             undoAvailable = undoCount > 0,
+            notice = notice,
+            resetAllAvailable = activeId?.let(::canResetAll) == true,
+            resetAllPending = resetPending,
+            resetAllDialog = dialog,
+            resetAllFailure = resetFailure,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, StyleEditorHubState())
 
@@ -294,11 +567,443 @@ class StyleEditorViewModel @Inject constructor(
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, StyleEditorStylesState())
 
+    /**
+     * The Import/export area (TODO 5e). The active style is the export subject;
+     * the report, failure and export rows are all transient session state, so
+     * nothing here is persisted with the style (D-84).
+     */
+    val importExportState: StateFlow<StyleEditorImportExportState> = combine(
+        listOf(
+            profileStore.activeProfile,
+            importBusy,
+            exportBusy,
+            importReport,
+            importFailure,
+            importUseFailure,
+            exportMessage,
+            exportFailure,
+        ),
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val profile = values[0] as StyleProfileState
+        val active = profile as? StyleProfileState.Resolved
+        StyleEditorImportExportState(
+            activeStyleId = active?.document?.id,
+            activeStyleName = active?.document?.name,
+            importing = values[1] as Boolean,
+            exporting = values[2] as Boolean,
+            report = values[3] as StyleEditorImportReport?,
+            failure = values[4] as StyleEditorImportFailure?,
+            useFailure = values[5] as String?,
+            exportMessage = values[6] as String?,
+            exportFailure = values[7] as String?,
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, StyleEditorImportExportState())
+
+    /**
+     * The Advanced sub-screen's state: the effective document (D-104), its
+     * transient last import report and the last typed error. The document is
+     * filtered to the active style so a switch never leaves the previous bytes
+     * on screen.
+     */
+    val advancedState: StateFlow<StyleEditorAdvancedState> = combine(
+        listOf(
+            profileStore.activeProfile,
+            advancedRead,
+            importReport,
+            importFailure,
+            commandFailure,
+            exportFailure,
+        ),
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val profile = values[0] as StyleProfileState
+        val active = profile as? StyleProfileState.Resolved
+        val activeId = active?.document?.id
+        val read = values[1] as AdvancedRead
+        val document = read.document?.takeIf { it.styleId == activeId }
+        val report = values[2] as StyleEditorImportReport?
+        val importError = values[3] as StyleEditorImportFailure?
+        val commandError = values[4] as StyleEditorCommandFailure?
+        StyleEditorAdvancedState(
+            document = document,
+            failure = read.failure,
+            lastImport = report?.let(::importSummary),
+            lastError = importError?.summary
+                ?: commandError?.message
+                ?: values[5] as String?,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        StyleEditorAdvancedState(),
+    )
+
+    private fun importSummary(report: StyleEditorImportReport): String {
+        val warnings = when {
+            report.warnings.isEmpty() -> ""
+            report.converted && report.warnings.size == 1 -> " 1 conversion warning."
+            report.converted -> " ${report.warnings.size} conversion warnings."
+            report.warnings.size == 1 -> " 1 unrecognized key dropped."
+            else -> " ${report.warnings.size} unrecognized keys dropped."
+        }
+        return when {
+            report.unchanged -> "“${report.styleName}” is already saved and unchanged.$warnings"
+            report.savedAsCopy ->
+                "Imported “${report.styleName}” as a copy; it is not active.$warnings"
+            else -> "Imported “${report.styleName}”; it is not active.$warnings"
+        }
+    }
+
     private data class PickState(
         val pendingId: String?,
         val failure: StyleEditorSwitchFailure?,
         val activePointer: String?,
     )
+
+    /**
+     * The Appearance state (D-117, TODO 5d screen reset) follows the resolved
+     * profile, the profile-backed token flow and `repository.changes`, so a
+     * write here or an external switch repaints the three cards. The observed
+     * revision is the stored document's, so the next write carries exactly what
+     * the screen last saw (`style-editor.md` §1). [StyleEditorAppearanceState.canResetScreen]
+     * is the screen = section (APP) reset offer (D-103): false for a built-in,
+     * which is its own base, so no action can silently no-op.
+     */
+    val appearanceState: StateFlow<StyleEditorAppearanceState> = combine(
+        listOf(
+            profileStore.activeProfile,
+            tokenSource.tokenFlow,
+            repository.changes,
+            appearancePending,
+            appearanceFailure,
+            appearanceScreenPending,
+            appearanceScreenFailure,
+        ),
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val profile = values[0] as StyleProfileState
+        @Suppress("UNCHECKED_CAST")
+        val tokens = values[1] as StyleTokens
+        @Suppress("UNCHECKED_CAST")
+        val pending = values[3] as StyleEditorAppearanceField?
+        @Suppress("UNCHECKED_CAST")
+        val failure = values[4] as StyleEditorAppearanceFailure?
+        val screenPending = values[5] as Boolean
+        @Suppress("UNCHECKED_CAST")
+        val screenFailure = values[6] as StyleEditorCommandFailure?
+        val active = profile as? StyleProfileState.Resolved
+        val activeId = active?.document?.id
+        val baseDocument = activeId
+            ?.let(coordinator::derivationBaseFor)
+            ?.let { baseId -> (repository.read(baseId) as? StyleReadResult.Loaded)?.document }
+        StyleEditorAppearanceState(
+            activeId = activeId,
+            revision = activeId?.let(::observedRevision),
+            colorSource = active?.document?.app?.colorSource ?: ColorSource.SYSTEM,
+            seedColor = active?.document?.app?.seedColor ?: StyleApp.DEFAULT_SEED_COLOR,
+            colorPalette = active?.document?.app?.colorPalette ?: ColorPalette.TONAL_SPOT,
+            colorContrast = active?.document?.app?.colorContrast ?: ColorContrast.STANDARD,
+            cornerScale = active?.document?.app?.cornerScale ?: CornerRoundness.DEFAULT,
+            fontFamilies = active?.document?.app?.fontFamilies ?: StyleFontFamilies(),
+            effectsQuality = active?.document?.app?.effects?.quality ?: QualityTier.AUTO,
+            previewTokens = tokens,
+            base = baseDocument?.let(::appearanceBase),
+            canResetScreen = active != null && baseDocument != null &&
+                active.document.app != baseDocument.app,
+            pendingField = pending,
+            failure = failure,
+            screenPending = screenPending,
+            screenFailure = screenFailure,
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, StyleEditorAppearanceState())
+
+    /**
+     * The Now playing area's background card (TODO 8e2). It reads the stored
+     * `nowPlaying.background`, the preset it corresponds to, the stack the live
+     * token flow actually resolves, the effects quality that decides which
+     * presets degrade, the legibility-shield consumer value and the derivation
+     * base's background the reset restores. Only `nowPlaying.background` and the
+     * one legibility field whose consumer exists (8e1) are written.
+     */
+    val backgroundState: StateFlow<StyleEditorBackgroundState> = combine(
+        listOf(
+            profileStore.activeProfile,
+            tokenSource.tokenFlow,
+            repository.changes,
+            backgroundPending,
+            backgroundFailure,
+        ),
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val profile = values[0] as StyleProfileState
+        @Suppress("UNCHECKED_CAST")
+        val tokens = values[1] as StyleTokens
+        @Suppress("UNCHECKED_CAST")
+        val pending = values[3] as StyleEditorBackgroundField?
+        @Suppress("UNCHECKED_CAST")
+        val failure = values[4] as StyleEditorBackgroundFailure?
+        val active = profile as? StyleProfileState.Resolved
+        val activeId = active?.document?.id
+        val background = active?.document?.nowPlaying?.background
+        // T8E2-002: the reset's base is the *recorded* derivation entry, never
+        // `derivationBaseFor`'s default fallback. A built-in is its own base; a
+        // user style with no entry has no base, so reset must ask.
+        val activeOrigin = activeId
+            ?.let { id -> (repository.read(id) as? StyleReadResult.Loaded)?.origin }
+        val recordedBaseId = activeId?.let(coordinator::recordedDerivationBaseFor)
+        val baseChoiceRequired = activeOrigin == StyleOrigin.USER && recordedBaseId == null
+        val baseId = recordedBaseId
+            ?: activeId?.takeIf { activeOrigin == StyleOrigin.BUILT_IN }
+        val baseDocument = baseId
+            ?.let { id -> (repository.read(id) as? StyleReadResult.Loaded)?.document }
+        // T8R-E6: a recorded base that no longer reads (deleted built-in, damaged
+        // file, a failing read) is its own state. It must neither fall back to a
+        // default nor leave the card with neither a reset nor a choice.
+        val recordedBaseUnreadable = recordedBaseId != null && baseDocument == null
+        val baseBackground = baseDocument?.nowPlaying?.background
+        StyleEditorBackgroundState(
+            activeId = activeId,
+            revision = activeId?.let(::observedRevision),
+            background = background,
+            selectedPreset = backgroundPresetFor(background),
+            resolvedStack = tokens.effects.backdropStack,
+            effectsQuality = active?.document?.app?.effects?.quality ?: QualityTier.AUTO,
+            legibilityShield = active?.document?.app?.effects?.legibilityShield ?: true,
+            baseBackground = baseBackground,
+            recordedBaseId = baseId,
+            baseChoiceRequired = baseChoiceRequired,
+            recordedBaseUnreadable = recordedBaseUnreadable,
+            resetBaseChoices = if (baseChoiceRequired || recordedBaseUnreadable) {
+                builtInBaseChoices()
+            } else {
+                emptyList()
+            },
+            canResetBackground = !baseChoiceRequired && !recordedBaseUnreadable &&
+                baseDocument != null &&
+                background != baseDocument.nowPlaying.background,
+            pendingField = pending,
+            failure = failure,
+        )
+    }.flowOn(ioDispatcher).stateIn(viewModelScope, SharingStarted.Eagerly, StyleEditorBackgroundState())
+    /**
+     * One coherent view of the style the layout editor is showing (T8R-F2): the
+     * id, the stored revision and the documents are read together when the
+     * projection is built, so a click can never re-read a newer revision than
+     * the screen displayed. Pending/failure inputs are combined after this, so a
+     * toggle never repeats the file reads (T8R-F4).
+     */
+    private data class StyleDocumentProjection(
+        val activeId: String? = null,
+        val revision: StyleRevision? = null,
+        val document: StyleDocument? = null,
+        val baseDocument: StyleDocument? = null,
+    )
+
+    private val activeStyleProjection: StateFlow<StyleDocumentProjection> = combine(
+        profileStore.activeProfile,
+        repository.changes,
+    ) { profile, _ ->
+        val active = profile as? StyleProfileState.Resolved
+        val activeId = active?.document?.id
+        val revision = activeId
+            ?.let { id -> (repository.read(id) as? StyleReadResult.Loaded)?.document }
+            ?.let(::styleRevisionOf)
+        val baseDocument = activeId
+            ?.let(coordinator::derivationBaseFor)
+            ?.let { baseId -> (repository.read(baseId) as? StyleReadResult.Loaded)?.document }
+        StyleDocumentProjection(activeId, revision, active?.document, baseDocument)
+    }.flowOn(ioDispatcher).stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        StyleDocumentProjection(),
+    )
+
+    /**
+     * The Now playing layout editor (TODO 8f2): the selected composition's
+     * stored blocks (visible in order, hidden in their own section), its ordered
+     * button slots, the kinds still insertable, the four template slots and the
+     * one typed failure. It reads the active document and its derivation base
+     * through the same profile/`repository.changes` sources as the other cards,
+     * so every committed write (including an Undo) repaints it and an external
+     * switch never leaves a stale layout on screen. T8R-F1/F6: Reset and Hide
+     * are offered only when the prospective whole player still passes the
+     * shared semantic validation.
+     */
+    val nowPlayingState: StateFlow<StyleEditorNowPlayingState> = combine(
+        activeStyleProjection,
+        nowPlayingSurface,
+        nowPlayingPending,
+        nowPlayingFailure,
+        templateInsertFailure,
+    ) { projection, surface, pending, failure, templateFailure ->
+        val activeId = projection.activeId
+        val document = projection.document
+        val baseDocument = projection.baseDocument
+        val snapshot = document?.playerSnapshot(surface)
+        val baseSnapshot = baseDocument?.playerSnapshot(surface)
+        val baseBlocks = baseSnapshot?.blocks?.associateBy { it.kind }.orEmpty()
+        val baseButtons = baseSnapshot?.buttons.orEmpty()
+        val blocks = snapshot?.blocks.orEmpty()
+        val rows = blocks.mapIndexed { index, block ->
+            val hideCandidate = if (block.kind != NowPlayingBlockKind.CONTROLS) {
+                document?.withPlayerLists(surface) { current, buttons ->
+                    current.map { entry ->
+                        if (entry.kind == block.kind) entry.copy(visible = false) else entry
+                    } to buttons
+                }
+            } else {
+                null
+            }
+            val resetCandidate = baseBlocks[block.kind]
+                ?.takeIf { it != block }
+                ?.let { replacement ->
+                    document?.withPlayerLists(surface) { current, buttons ->
+                        current.map { entry ->
+                            if (entry.kind == block.kind) replacement else entry
+                        } to buttons
+                    }
+                }
+            StyleEditorBlockRow(
+                kind = block.kind,
+                visible = block.visible,
+                canMoveUp = index > 0,
+                canMoveDown = index < blocks.lastIndex,
+                canHide = block.kind != NowPlayingBlockKind.CONTROLS &&
+                    (hideCandidate == null || hideCandidate.nowPlayingSemanticIssues().isEmpty()),
+                canReset = resetCandidate != null &&
+                    resetCandidate.nowPlayingSemanticIssues().isEmpty(),
+            )
+        }
+        val hiddenRows = rows.filterNot { it.visible }
+        val buttonRows = snapshot?.buttons.orEmpty().mapIndexed { index, button ->
+            val resetCandidate = baseButtons.getOrNull(index)
+                ?.takeIf { it != button }
+                ?.let { replacement ->
+                    document?.withPlayerLists(surface) { current, buttons ->
+                        current to buttons.mapIndexed { at, entry ->
+                            if (at == index) replacement else entry
+                        }
+                    }
+                }
+            StyleEditorButtonRow(
+                index = index,
+                action = button.action,
+                canReset = resetCandidate != null &&
+                    resetCandidate.nowPlayingSemanticIssues().isEmpty(),
+            )
+        }
+        // T8A-02: the compact surface has no independent fixed top bar (the
+        // decoder rejects one), so the editor must not offer those slots there.
+        val textSlots = snapshot?.let { player ->
+            buildList {
+                add(StyleEditorTextSlotRow(StyleEditorTextSlot.TEXT_TITLE, player.text.title.template))
+                add(
+                    StyleEditorTextSlotRow(
+                        StyleEditorTextSlot.TEXT_SUBTITLE,
+                        player.text.subtitle.template,
+                    ),
+                )
+                if (surface != StyleEditorPlayerSurface.COMPACT) {
+                    add(
+                        StyleEditorTextSlotRow(
+                            StyleEditorTextSlot.TOP_BAR_TITLE,
+                            player.topBarText.title.template,
+                        ),
+                    )
+                    add(
+                        StyleEditorTextSlotRow(
+                            StyleEditorTextSlot.TOP_BAR_SUBTITLE,
+                            player.topBarText.subtitle.template,
+                        ),
+                    )
+                }
+            }
+        }.orEmpty()
+        StyleEditorNowPlayingState(
+            activeId = activeId,
+            revision = projection.revision,
+            surface = surface,
+            blocks = rows.filter { it.visible },
+            hiddenBlocks = hiddenRows,
+            buttons = buttonRows,
+            // T8A-03: compact has no secondary action row, so QUEUE/LYRICS are
+            // never offered there (the decoder rejects them too).
+            insertableKinds = NowPlayingBlockKind.entries.filter { kind ->
+                blocks.none { it.kind == kind } &&
+                    !(surface == StyleEditorPlayerSurface.COMPACT &&
+                        (kind == NowPlayingBlockKind.QUEUE || kind == NowPlayingBlockKind.LYRICS))
+            },
+            textSlots = textSlots,
+            pending = pending,
+            failure = failure ?: templateFailure,
+            canResetScreen = document != null && baseDocument != null &&
+                document.nowPlaying != baseDocument.nowPlaying,
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, StyleEditorNowPlayingState())
+
+    /**
+     * The Home area's editor (TODO 7c): the stored `home.sections` order split
+     * into the rows the screen renders and the Hidden rows section. It follows
+     * the same profile/`repository.changes` projection as the other cards, so a
+     * committed reorder or hide repaints this screen and the live Home feed
+     * together, and an external switch never leaves a stale order on screen.
+     */
+    val homeState: StateFlow<StyleEditorHomeState> = combine(
+        activeStyleProjection,
+        homePending,
+        homeFailure,
+    ) { projection, pending, failure ->
+        val sections = projection.document
+            ?.let { resolveHomeLayout(it.home).sections }
+            .orEmpty()
+        val rows = sections.mapIndexed { index, entry ->
+            StyleEditorHomeRow(
+                section = entry.section,
+                visible = entry.visible,
+                canMoveUp = index > 0 && sections[index - 1].visible,
+                canMoveDown = index < sections.lastIndex && sections[index + 1].visible,
+            )
+        }
+        StyleEditorHomeState(
+            activeId = projection.activeId,
+            revision = projection.revision,
+            rows = rows.filter { it.visible },
+            hiddenRows = rows.filterNot { it.visible },
+            pending = pending,
+            failure = failure,
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, StyleEditorHomeState())
+
+    /**
+     * The Library area's editor (TODO 7c): one row per rendered list with its
+     * stored portrait/landscape column pair. Songs is absent by construction
+     * (D-102/F-20). The same `repository.changes` projection the Library screens
+     * read through `tokens.library` means a committed step applies live.
+     */
+    val libraryState: StateFlow<StyleEditorLibraryState> = combine(
+        activeStyleProjection,
+        libraryPending,
+        libraryFailure,
+    ) { projection, pending, failure ->
+        val pages = projection.document?.pages
+        val rows = pages?.let { resolved ->
+            StyleEditorLibraryLists.map { list ->
+                StyleEditorLibraryRow(
+                    list = list,
+                    portraitColumns = resolved.columnsFor(list, isLandscape = false),
+                    landscapeColumns = resolved.columnsFor(list, isLandscape = true),
+                )
+            }
+        }.orEmpty()
+        StyleEditorLibraryState(
+            activeId = projection.activeId,
+            revision = projection.revision,
+            rows = rows,
+            pending = pending,
+            failure = failure,
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, StyleEditorLibraryState())
 
     private data class DialogState(
         val confirmTarget: StyleEditorConfirmTarget?,
@@ -322,7 +1027,9 @@ class StyleEditorViewModel @Inject constructor(
      * no restart, no manual refresh. A refusal or pointer failure is kept as a
      * typed failure and the active marker stays where the store still points.
      */
-    fun pick(id: String) {
+    fun pick(id: String) = pick(id, null)
+
+    private fun pick(id: String, onResult: ((StyleMutationResult) -> Unit)?) {
         if (pendingStyleId.value != null) return
         // A damaged file never becomes a pickable style (D-97/F-41); an id that
         // is not listed still reaches the coordinator so its refusal stays typed.
@@ -333,8 +1040,15 @@ class StyleEditorViewModel @Inject constructor(
         viewModelScope.launch {
             val result = coordinator.switch(id)
             switchFailure.value = switchFailure(id, result)
-            if (result is StyleMutationResult.Switched) deletedActiveStyle.value = false
+            if (result is StyleMutationResult.Switched) {
+                deletedActiveStyle.value = false
+                // D-118 Q17: a pick switches the session's style, so the Undo
+                // stack of the previous style is dropped here, not just by the
+                // activeId watcher.
+                session.clear()
+            }
             pendingStyleId.value = null
+            onResult?.invoke(result)
         }
     }
 
@@ -381,13 +1095,18 @@ class StyleEditorViewModel @Inject constructor(
      * Runs the confirmed permanent action through the committed command seam:
      * exactly one ordinary delete, recovery delete or reset-to-default. A
      * failure keeps the dialog open with the typed reason and changes nothing it
-     * should not; only a success closes it. Deleting the active style clears the
-     * pointer, the resolver falls back to the default and the notice says so.
+     * should not; only a success closes it. Ownership and file removal are the
+     * coordinator's deletion-time snapshot and outcome — never the resolved
+     * profile, which falls back to the default for a damaged or deleted
+     * selection, and never a repository read, which falls back to a built-in
+     * shadow — so deleting the style the pointer named ends the session on it
+     * and shows the notice, including when the pointer write itself failed after
+     * the file was removed (a file-removed `Partial`): the stack is dropped, the
+     * failure stays visible.
      */
     fun confirm() {
         val target = confirmTarget.value ?: return
         if (pendingCommandId.value != null) return
-        val wasActive = stylesState.value.activeId == target.styleId
         pendingCommandId.value = target.styleId
         commandFailure.value = null
         viewModelScope.launch {
@@ -404,8 +1123,26 @@ class StyleEditorViewModel @Inject constructor(
             }
             val failure = result.commandFailure(kind, target.styleId)
             commandFailure.value = failure
-            if (result is StyleMutationResult.Deleted && wasActive) {
+            // Ownership and removal come from the coordinator's deletion-time
+            // snapshot (D-113), never from a second read racing the mutation:
+            // a file removed from under a built-in id still counts as removed,
+            // and a pointer that moved before the snapshot is not reported as
+            // an active deletion.
+            val fileRemoved = when (result) {
+                is StyleMutationResult.Deleted -> true
+                is StyleMutationResult.Partial -> result.fileRemoved
+                else -> false
+            }
+            val wasActive = when (result) {
+                is StyleMutationResult.Deleted -> result.wasActive
+                is StyleMutationResult.Partial -> result.wasActive
+                else -> false
+            }
+            if (fileRemoved && wasActive) {
                 deletedActiveStyle.value = true
+                // D-118 Q17: deleting the active style ends the session on it;
+                // the stack is dropped (the activeId watcher also fires).
+                session.clear()
             }
             if (failure == null) confirmTarget.value = null
             pendingCommandId.value = null
@@ -452,6 +1189,610 @@ class StyleEditorViewModel @Inject constructor(
 
     fun dismissRawExport() {
         rawExport.value = null
+    }
+
+    /**
+     * TODO 5e import: one bounded read through the import service. A success is
+     * a transient report naming the saved style; a failure is Q19's one plain
+     * line plus its path-qualified messages. Neither path activates the style
+     * (Q18) — the report's Use action is the only activation offer.
+     */
+    fun importStyle(source: StyleImportSource) {
+        if (importBusy.value) return
+        importBusy.value = true
+        importReport.value = null
+        importFailure.value = null
+        importUseFailure.value = null
+        exportMessage.value = null
+        exportFailure.value = null
+        viewModelScope.launch {
+            try {
+                when (val result = importService.import(source)) {
+                    is StyleImportResult.Imported -> importReport.value = StyleEditorImportReport(
+                        styleId = result.styleId,
+                        styleName = result.styleName,
+                        converted = result.origin == StyleImportOrigin.CONVERTED,
+                        savedAsCopy = result.savedAsCopy,
+                        unchanged = result.unchanged,
+                        derivationRecorded = result.derivationRecorded,
+                        warnings = result.warnings.map { it.message },
+                    )
+
+                    is StyleImportResult.Rejected -> importFailure.value =
+                        StyleEditorImportFailure(result.summary, result.issues.map { it.message })
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Exception) {
+                importFailure.value = StyleEditorImportFailure(
+                    summary = failure.message ?: "the file could not be imported",
+                    messages = emptyList(),
+                )
+            }
+            importBusy.value = false
+        }
+    }
+
+    /**
+     * Q18: Use goes through the ordinary pick path — the same coordinator
+     * `switch` a Styles row issues, with the same session/Undo handling — and
+     * closes the report only when the style really became active. A refused or
+     * failed switch stays visible instead of looking applied.
+     */
+    fun useImportedStyle() {
+        val report = importReport.value ?: return
+        if (importBusy.value) return
+        importUseFailure.value = null
+        pick(report.styleId) { result ->
+            if (result is StyleMutationResult.Switched) {
+                importReport.value = null
+                importUseFailure.value = null
+            } else {
+                importUseFailure.value =
+                    switchFailure.value?.message ?: "the style could not be applied"
+            }
+        }
+    }
+
+    fun dismissImportReport() {
+        importReport.value = null
+        importUseFailure.value = null
+    }
+
+    fun dismissImportFailure() {
+        importFailure.value = null
+    }
+
+    fun dismissExportNotice() {
+        exportMessage.value = null
+        exportFailure.value = null
+    }
+
+    /**
+     * TODO 5e export to the SAF document the user created. The sink is opened
+     * only after the export text exists, so a style that cannot be read writes
+     * nothing; `StyleWriter` output means the file is the canonical document.
+     */
+    fun saveStyleExport(sink: BackupDocumentSink) {
+        if (exportBusy.value) return
+        val styleId = importExportState.value.activeStyleId ?: return
+        exportBusy.value = true
+        exportMessage.value = null
+        exportFailure.value = null
+        viewModelScope.launch {
+            when (val export = coordinator.exportNormalized(styleId)) {
+                is StyleExportResult.Exported -> {
+                    try {
+                        withContext(ioDispatcher) {
+                            sink.open().use { output ->
+                                output.write(export.text.toByteArray(Charsets.UTF_8))
+                                output.flush()
+                            }
+                        }
+                        exportMessage.value = export.fileName
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (failure: Exception) {
+                        exportFailure.value = failure.message ?: "the file could not be written"
+                    }
+                }
+
+                else -> exportFailure.value = exportFailureFor(export, styleId)
+            }
+            exportBusy.value = false
+        }
+    }
+
+    /**
+     * TODO 5e share: hands the normalized text out so the host builds the
+     * `ACTION_SEND` intent. The editor writes no file for a share (Q20); it
+     * publishes the bytes to the host's in-memory stream source.
+     */
+    fun shareStyleExport(onReady: (StyleEditorExport) -> Unit) {
+        if (exportBusy.value) return
+        val styleId = importExportState.value.activeStyleId ?: return
+        exportBusy.value = true
+        exportMessage.value = null
+        exportFailure.value = null
+        viewModelScope.launch {
+            when (val export = coordinator.exportNormalized(styleId)) {
+                is StyleExportResult.Exported -> onReady(
+                    StyleEditorExport(
+                        styleId = export.id,
+                        styleName = export.name,
+                        fileName = export.fileName,
+                        text = export.text,
+                    ),
+                )
+
+                else -> exportFailure.value = exportFailureFor(export, styleId)
+            }
+            exportBusy.value = false
+        }
+    }
+
+    private fun exportFailureFor(result: StyleExportResult, styleId: String): String = when (result) {
+        is StyleExportResult.Rejected -> result.firstMessage
+        is StyleExportResult.NotFound -> "the style is no longer available"
+        is StyleExportResult.Unreadable -> result.detail
+        is StyleExportResult.InvalidId -> "invalid style id '$styleId'"
+        is StyleExportResult.Exported -> "the style could not be exported"
+    }
+
+    /**
+     * TODO 6a Colour source: writes only `app.colorSource` (`system` | `seed`)
+     * through the one committed edit seam. The value is the document's stored
+     * choice; no screen reads a colour enum to paint (the resolver derives).
+     */
+    fun setColorSource(value: ColorSource) {
+        commitAppearance(
+            field = StyleEditorAppearanceField.COLOR_SOURCE,
+            unchanged = appearanceState.value.colorSource == value,
+        ) { document ->
+            document.copy(app = document.app.copy(colorSource = value))
+        }
+    }
+
+    /**
+     * TODO 6a/Q12: the hex field is the only free-entry seed path. The seed is
+     * validated against the document grammar before any write; an invalid value
+     * is refused path-qualified at `app.seedColor` with no write and no Undo
+     * entry, and the typed failure is surfaced like every other Appearance
+     * failure. A valid value is one `commitEdit` of `app.seedColor` only.
+     */
+    fun setSeedColor(text: String) {
+        if (appearancePending.value != null) return
+        val trimmed = text.trim()
+        if (ColorSeed.parse(trimmed) == null) {
+            val id = appearanceState.value.activeId ?: return
+            appearanceFailure.value = StyleEditorAppearanceFailure(
+                StyleEditorAppearanceField.SEED_COLOR,
+                StyleEditorAppearanceFailureKind.REJECTED,
+                id,
+                "app.seedColor: expected a #RRGGBB or #AARRGGBB colour, got '$trimmed'",
+            )
+            return
+        }
+        commitAppearance(
+            field = StyleEditorAppearanceField.SEED_COLOR,
+            unchanged = appearanceState.value.seedColor.equals(trimmed, ignoreCase = true),
+        ) { document ->
+            document.copy(app = document.app.copy(seedColor = trimmed))
+        }
+    }
+
+    /** TODO 6a Colour card: writes only `app.colorPalette`. */
+    fun setColorPalette(value: ColorPalette) {
+        commitAppearance(
+            field = StyleEditorAppearanceField.COLOR_PALETTE,
+            unchanged = appearanceState.value.colorPalette == value,
+        ) { document ->
+            document.copy(app = document.app.copy(colorPalette = value))
+        }
+    }
+
+    /** TODO 6a Colour card: writes only `app.colorContrast`. */
+    fun setColorContrast(value: ColorContrast) {
+        commitAppearance(
+            field = StyleEditorAppearanceField.COLOR_CONTRAST,
+            unchanged = appearanceState.value.colorContrast == value,
+        ) { document ->
+            document.copy(app = document.app.copy(colorContrast = value))
+        }
+    }
+
+    /** D-117 Shape: writes only `app.cornerScale` through the committed edit seam. */
+    fun setCornerScale(value: CornerRoundness) {
+        commitAppearance(
+            field = StyleEditorAppearanceField.CORNER_SCALE,
+            unchanged = appearanceState.value.cornerScale == value,
+        ) { document ->
+            document.copy(app = document.app.copy(cornerScale = value))
+        }
+    }
+
+    /**
+     * D-117 Text: writes only the chosen D-87 role inside `app.fontFamilies`;
+     * the other roles (including lyrics) and every other field are preserved by
+     * the transform. `null` is the catalog's System default.
+     */
+    fun setFontFamily(role: StyleEditorFontRole, ref: String?) {
+        val state = appearanceState.value
+        commitAppearance(
+            field = state.fieldForFontRole(role),
+            unchanged = state.currentFontFamily(role) == ref,
+        ) { document ->
+            val current = document.app.fontFamilies
+            val next = when (role) {
+                StyleEditorFontRole.TITLE -> current.copy(title = ref)
+                StyleEditorFontRole.BODY -> current.copy(body = ref)
+                StyleEditorFontRole.NAV -> current.copy(nav = ref)
+            }
+            document.copy(app = document.app.copy(fontFamilies = next))
+        }
+    }
+
+    /** D-117 Effects: writes only `app.effects.quality` (F-11). */
+    fun setEffectsQuality(value: QualityTier) {
+        commitAppearance(
+            field = StyleEditorAppearanceField.EFFECTS_QUALITY,
+            unchanged = appearanceState.value.effectsQuality == value,
+        ) { document ->
+            document.copy(
+                app = document.app.copy(effects = document.app.effects.copy(quality = value)),
+            )
+        }
+    }
+
+    /**
+     * D-103 field-level reset: one coordinator `reset` with the field's document
+     * path restores only that field's merged base value. It is offered only when
+     * the value differs from the base, so a built-in (which is its own base) can
+     * never create a copy or an empty write here. Undo remains TODO 5d.
+     */
+    fun resetAppearanceField(field: StyleEditorAppearanceField) {
+        if (appearancePending.value == field) return
+        val state = appearanceState.value
+        if (!state.canReset(field)) return
+        val id = state.activeId ?: return
+        val revision = state.revision
+        if (revision == null) {
+            appearanceFailure.value = StyleEditorAppearanceFailure(
+                field,
+                StyleEditorAppearanceFailureKind.FAILED,
+                id,
+                "the style could not be read",
+            )
+            return
+        }
+        appearancePending.value = field
+        appearanceFailure.value = null
+        viewModelScope.launch {
+            val result = commands.reset(StyleEditTarget(id, revision), StyleResetScope.Field(field.path))
+            appearanceFailure.value = result.appearanceFailure(field, id)
+            if (appearancePending.value == field) appearancePending.value = null
+        }
+    }
+
+    /**
+     * One committed Appearance change: exactly one `commitEdit` (one `update`, or
+     * the D-116 Q6 auto-copy then one `update` for a built-in) carrying the
+     * revision the screen observed. An unchanged selection performs no write.
+     */
+    private fun commitAppearance(
+        field: StyleEditorAppearanceField,
+        unchanged: Boolean,
+        transform: (StyleDocument) -> StyleDocument,
+    ) {
+        // Per-field guard: two different fields may commit concurrently; the
+        // commands layer serializes the writes and retargets built-in edits.
+        if (unchanged || appearancePending.value == field) return
+        val state = appearanceState.value
+        val id = state.activeId ?: return
+        val revision = state.revision
+        if (revision == null) {
+            appearanceFailure.value = StyleEditorAppearanceFailure(
+                field,
+                StyleEditorAppearanceFailureKind.FAILED,
+                id,
+                "the style could not be read",
+            )
+            return
+        }
+        appearancePending.value = field
+        appearanceFailure.value = null
+        viewModelScope.launch {
+            val result = commands.commitEdit(StyleEditTarget(id, revision), transform)
+            appearanceFailure.value = result.appearanceFailure(field, id)
+            if (appearancePending.value == field) appearancePending.value = null
+        }
+    }
+
+    /**
+     * TODO 8e2: one committed background-card write. It is exactly one
+     * `commitEdit` (one `update`, or the D-116 Q6 auto-copy then one `update`
+     * for a built-in) carrying the revision the card observed; an unchanged
+     * selection performs no write.
+     */
+    fun setBackgroundPreset(preset: StyleEditorBackgroundPreset) {
+        val state = backgroundState.value
+        commitBackground(
+            field = StyleEditorBackgroundField.PRESET,
+            unchanged = state.selectedPreset == preset,
+        ) { document ->
+            document.copy(nowPlaying = document.nowPlaying.copy(background = preset.document()))
+        }
+    }
+
+    /**
+     * The one legibility control with a production consumer: `BackdropSurface`
+     * passes `effects.backdropLegibilityShield` into 8e1's art-only scrim. It
+     * writes only `app.effects.legibilityShield`.
+     */
+    fun setLegibilityShield(enabled: Boolean) {
+        val state = backgroundState.value
+        commitBackground(
+            field = StyleEditorBackgroundField.LEGIBILITY_SHIELD,
+            unchanged = state.legibilityShield == enabled,
+        ) { document ->
+            document.copy(
+                app = document.app.copy(
+                    effects = document.app.effects.copy(legibilityShield = enabled),
+                ),
+            )
+        }
+    }
+
+    /**
+     * Restores the derivation base's `nowPlaying.background` (the default stack
+     * for every shipped built-in) as one committed write. It is offered only
+     * when the stored background differs from that base, so reset can never be
+     * a silent no-op.
+     */
+    fun resetBackground() {
+        if (backgroundResetInFlight || backgroundPending.value != null) return
+        val state = backgroundState.value
+        val baseId = state.recordedBaseId ?: return
+        if (!state.canResetBackground) return
+        if (state.baseChoiceRequired) return
+        restoreBackgroundFrom(baseId, state.revision, state.activeId)
+    }
+
+    /**
+     * T8E2-002/T8R-E6: the explicit base choice for a user style whose derivation
+     * metadata is missing or whose recorded base can no longer be read. It
+     * restores the chosen built-in's background without inventing a base and
+     * without rewriting the recorded entry; a choice equal to the stored
+     * background performs no write (T8R-E5).
+     */
+    fun resetBackgroundTo(baseId: String) {
+        if (backgroundResetInFlight || backgroundPending.value != null) return
+        val state = backgroundState.value
+        if (state.resetBaseChoices.none { it.id == baseId }) return
+        restoreBackgroundFrom(baseId, state.revision, state.activeId)
+    }
+
+    private fun restoreBackgroundFrom(
+        baseId: String,
+        revision: StyleRevision?,
+        activeId: String?,
+    ) {
+        val id = activeId ?: return
+        if (revision == null) {
+            backgroundFailure.value = StyleEditorBackgroundFailure(
+                StyleEditorBackgroundField.RESET,
+                StyleEditorAppearanceFailureKind.FAILED,
+                id,
+                "the style could not be read",
+            )
+            return
+        }
+        // T8R-E5: whether a write is needed depends on the document the command
+        // will transform, so the decision is made after an off-Main read and the
+        // pending field is raised only for a write that will actually happen.
+        if (backgroundResetInFlight) return
+        backgroundResetInFlight = true
+        backgroundFailure.value = null
+        viewModelScope.launch {
+            try {
+                val baseDocument = withContext(ioDispatcher) {
+                    (repository.read(baseId) as? StyleReadResult.Loaded)?.document
+                }
+                if (baseDocument == null) {
+                    backgroundFailure.value = StyleEditorBackgroundFailure(
+                        StyleEditorBackgroundField.RESET,
+                        StyleEditorAppearanceFailureKind.FAILED,
+                        id,
+                        "the base style '$baseId' could not be read",
+                    )
+                    return@launch
+                }
+                val baseBackground = baseDocument.nowPlaying.background
+                val current = withContext(ioDispatcher) {
+                    (repository.read(id) as? StyleReadResult.Loaded)?.document
+                }
+                if (current != null && current.nowPlaying.background == baseBackground) {
+                    // The explicit base already describes the stored background:
+                    // the same contract as `setBackgroundPreset`'s unchanged path
+                    // — no rewrite, no Undo entry, no visible change.
+                    return@launch
+                }
+                backgroundPending.value = StyleEditorBackgroundField.RESET
+                val result = withContext(ioDispatcher) {
+                    commands.commitEdit(StyleEditTarget(id, revision)) { document ->
+                        document.copy(
+                            nowPlaying = document.nowPlaying.copy(background = baseBackground),
+                        )
+                    }
+                }
+                backgroundFailure.value =
+                    result.backgroundFailure(StyleEditorBackgroundField.RESET, id)
+            } finally {
+                if (backgroundPending.value == StyleEditorBackgroundField.RESET) {
+                    backgroundPending.value = null
+                }
+                backgroundResetInFlight = false
+            }
+        }
+    }
+
+    /** The shipped built-ins offered when a user style has no recorded base. */
+    private fun builtInBaseChoices(): List<StyleEditorResetBaseChoice> =
+        repository.listing()
+            .filterIsInstance<StyleListEntry.Valid>()
+            .filter { it.origin == StyleOrigin.BUILT_IN }
+            .map { StyleEditorResetBaseChoice(id = it.id, name = it.name) }
+
+    private fun commitBackground(
+        field: StyleEditorBackgroundField,
+        unchanged: Boolean,
+        transform: (StyleDocument) -> StyleDocument,
+    ) {
+        if (unchanged || backgroundPending.value == field) return
+        val state = backgroundState.value
+        val id = state.activeId ?: return
+        val revision = state.revision
+        if (revision == null) {
+            backgroundFailure.value = StyleEditorBackgroundFailure(
+                field,
+                StyleEditorAppearanceFailureKind.FAILED,
+                id,
+                "the style could not be read",
+            )
+            return
+        }
+        backgroundPending.value = field
+        backgroundFailure.value = null
+        viewModelScope.launch {
+            // T8E2-003: the command chain reads, writes, flushes and fsyncs.
+            val result = withContext(ioDispatcher) {
+                commands.commitEdit(StyleEditTarget(id, revision), transform)
+            }
+            backgroundFailure.value = result.backgroundFailure(field, id)
+            if (backgroundPending.value == field) backgroundPending.value = null
+        }
+    }
+
+    private fun StyleMutationResult.backgroundFailure(
+        field: StyleEditorBackgroundField,
+        id: String,
+    ): StyleEditorBackgroundFailure? = when (this) {
+        is StyleMutationResult.Saved,
+        is StyleMutationResult.Deleted,
+        is StyleMutationResult.Switched,
+        -> null
+
+        is StyleMutationResult.Rejected -> StyleEditorBackgroundFailure(
+            field,
+            StyleEditorAppearanceFailureKind.REJECTED,
+            id,
+            firstMessage,
+        )
+
+        is StyleMutationResult.StaleStyle -> StyleEditorBackgroundFailure(
+            field,
+            StyleEditorAppearanceFailureKind.STALE,
+            id,
+            "the style changed before the change was applied",
+        )
+
+        is StyleMutationResult.NotFound -> StyleEditorBackgroundFailure(
+            field,
+            StyleEditorAppearanceFailureKind.NOT_FOUND,
+            id,
+            "the style is no longer available",
+        )
+
+        is StyleMutationResult.Failed -> StyleEditorBackgroundFailure(
+            field,
+            StyleEditorAppearanceFailureKind.FAILED,
+            id,
+            detail,
+        )
+
+        is StyleMutationResult.Partial -> StyleEditorBackgroundFailure(
+            field,
+            StyleEditorAppearanceFailureKind.PARTIAL,
+            id,
+            detail,
+        )
+    }
+
+    private fun observedRevision(id: String): StyleRevision? =
+        (repository.read(id) as? StyleReadResult.Loaded)?.document?.let(::styleRevisionOf)
+
+    private fun appearanceBase(base: StyleDocument): StyleEditorAppearanceBase =
+        StyleEditorAppearanceBase(
+            colorSource = base.app.colorSource,
+            seedColor = base.app.seedColor,
+            colorPalette = base.app.colorPalette,
+            colorContrast = base.app.colorContrast,
+            cornerScale = base.app.cornerScale,
+            fontFamilies = base.app.fontFamilies,
+            effectsQuality = base.app.effects.quality,
+        )
+
+    /**
+     * D-118 Q15: Reset all is offered only for a user style whose content
+     * actually differs from its resolved derivation base, so the action can
+     * never be a silent no-op; a built-in is its own base and is refused by
+     * the coordinator anyway.
+     */
+    private fun canResetAll(id: String): Boolean {
+        val loaded = repository.read(id) as? StyleReadResult.Loaded ?: return false
+        if (loaded.origin != StyleOrigin.USER) return false
+        val baseId = coordinator.derivationBaseFor(id) ?: return false
+        val base = (repository.read(baseId) as? StyleReadResult.Loaded)?.document ?: return false
+        val document = loaded.document
+        return document.app != base.app ||
+            document.home != base.home ||
+            document.pages != base.pages ||
+            document.nowPlaying != base.nowPlaying
+    }
+
+    private fun StyleMutationResult.appearanceFailure(
+        field: StyleEditorAppearanceField,
+        id: String,
+    ): StyleEditorAppearanceFailure? = when (this) {
+        is StyleMutationResult.Saved,
+        is StyleMutationResult.Deleted,
+        is StyleMutationResult.Switched,
+        -> null
+
+        is StyleMutationResult.Rejected -> StyleEditorAppearanceFailure(
+            field,
+            StyleEditorAppearanceFailureKind.REJECTED,
+            id,
+            firstMessage,
+        )
+
+        is StyleMutationResult.StaleStyle -> StyleEditorAppearanceFailure(
+            field,
+            StyleEditorAppearanceFailureKind.STALE,
+            id,
+            "the style changed before the change was applied",
+        )
+
+        is StyleMutationResult.NotFound -> StyleEditorAppearanceFailure(
+            field,
+            StyleEditorAppearanceFailureKind.NOT_FOUND,
+            id,
+            "the style is no longer available",
+        )
+
+        is StyleMutationResult.Failed -> StyleEditorAppearanceFailure(
+            field,
+            StyleEditorAppearanceFailureKind.FAILED,
+            id,
+            detail,
+        )
+
+        is StyleMutationResult.Partial -> StyleEditorAppearanceFailure(
+            field,
+            StyleEditorAppearanceFailureKind.PARTIAL,
+            id,
+            detail,
+        )
     }
 
     /**
@@ -516,8 +1857,424 @@ class StyleEditorViewModel @Inject constructor(
         }
     }
 
+    /**
+     * D-118 Q17: pops one committed write and restores its previous document
+     * through the command seam (one coordinator `update`, revision-checked).
+     * The hub shows "Applied · Undo" while the stack is non-empty; a `Saved`
+     * pops the stack, any other result leaves it untouched and shows the
+     * matching notice instead — a stale restore asks to reload or keep
+     * editing, a failed one keeps the previous style applied. An empty stack
+     * is a no-op the UI never offers.
+     */
     fun undo() {
-        session.undo()
+        if (undoPending.value) return
+        if (session.peek() == null) return
+        undoPending.value = true
+        hubNotice.value = null
+        viewModelScope.launch {
+            when (val result = commands.undo()) {
+                null -> Unit
+                is StyleMutationResult.Saved -> hubNotice.value = null
+                is StyleMutationResult.StaleStyle -> hubNotice.value = StyleEditorHubNotice(
+                    StyleEditorHubNoticeKind.STALE,
+                    "This style changed while you were editing. Reload it, or copy your current edit into a new style.",
+                )
+
+                is StyleMutationResult.NotFound -> hubNotice.value = StyleEditorHubNotice(
+                    StyleEditorHubNoticeKind.STALE,
+                    "This style changed while you were editing. Reload it, or copy your current edit into a new style.",
+                )
+
+                is StyleMutationResult.Failed -> hubNotice.value = StyleEditorHubNotice(
+                    StyleEditorHubNoticeKind.FAILED,
+                    if (result.isOwnershipRefusal()) {
+                        "This style is no longer the active style, so nothing was undone. Switch back to it and press Undo again."
+                    } else {
+                        "Couldn't save this change. The previous style is still applied. Retry."
+                    },
+                )
+
+                else -> hubNotice.value = StyleEditorHubNotice(
+                    StyleEditorHubNoticeKind.FAILED,
+                    "Couldn't save this change. The previous style is still applied. Retry.",
+                )
+            }
+            undoPending.value = false
+        }
+    }
+
+    fun dismissHubNotice() {
+        hubNotice.value = null
+    }
+
+    /**
+     * D-118 Q16: opens the Reset all confirmation for the active user style.
+     * When the recorded derivation base exists the dialog names it; when the
+     * metadata is missing the user must explicitly choose one of the listed
+     * built-ins — the application default first — before anything is applied.
+     * Nothing runs until [confirmResetAll].
+     */
+    fun beginResetAll() {
+        if (resetAllPending.value) return
+        val state = hubState.value
+        val id = appearanceState.value.activeId ?: return
+        val revision = appearanceState.value.revision ?: return
+        if (!state.resetAllAvailable) return
+        resetAllFailure.value = null
+        val recorded = coordinator.recordedDerivationBaseFor(id)
+        val options = baseOptions()
+        val selected = when {
+            recorded != null -> recorded
+            else -> options.firstOrNull()?.id ?: return
+        }
+        resetAllDialog.value = StyleEditorResetAllDialog(
+            styleId = id,
+            revision = revision,
+            styleName = state.activeStyleName ?: id,
+            recordedBaseId = recorded,
+            baseOptions = options,
+            selectedBaseId = selected,
+        )
+    }
+
+    /** The Reset all base choices: every shipped built-in, application default first (D-105). */
+    private fun baseOptions(): List<StyleEditorBaseOption> {
+        val defaultId = coordinator.defaultBaseId()
+        val listed = repository.listing()
+            .filter { it.origin == StyleOrigin.BUILT_IN }
+            .map { StyleEditorBaseOption(it.id, it.name) }
+        return listed.sortedWith(
+            compareBy({ it.id != defaultId }, { it.name.lowercase() }),
+        )
+    }
+
+    fun selectResetAllBase(baseId: String) {
+        val dialog = resetAllDialog.value ?: return
+        if (dialog.baseOptions.none { it.id == baseId }) return
+        resetAllDialog.value = dialog.copy(selectedBaseId = baseId)
+    }
+
+    fun dismissResetAll() {
+        resetAllDialog.value = null
+        resetAllFailure.value = null
+    }
+
+    /**
+     * D-118 Q16: applies Reset all against the confirmed base through the
+     * explicit-base coordinator overload — the recorded base named in the
+     * dialog, or the user's explicit choice when the entry is missing; never a
+     * silent fallback. The dialog closes only on a committed write, which the
+     * session records as one undoable entry; any failure keeps it open with the
+     * typed reason.
+     */
+    fun confirmResetAll() {
+        val dialog = resetAllDialog.value ?: return
+        if (resetAllPending.value) return
+        resetAllPending.value = true
+        resetAllFailure.value = null
+        hubNotice.value = null
+        viewModelScope.launch {
+            val result = commands.resetAll(
+                StyleEditTarget(dialog.styleId, dialog.revision),
+                dialog.selectedBaseId,
+            )
+            resetAllFailure.value = result.commandFailure(StyleEditorCommandKind.RESET_ALL, dialog.styleId)
+            if (result is StyleMutationResult.Saved) {
+                resetAllDialog.value = null
+            }
+            resetAllPending.value = false
+        }
+    }
+
+    /**
+     * D-103/D-118 Q15: the Appearance screen reset — screen equals section in v1,
+     * so this is one `reset(Section(APP))` offered only when the section
+     * differs from the base. Recorded as one undoable entry on commit.
+     */
+    fun resetAppearanceScreen() {
+        if (appearanceScreenPending.value) return
+        val state = appearanceState.value
+        if (!state.canResetScreen) return
+        val id = state.activeId ?: return
+        val revision = state.revision
+        if (revision == null) {
+            appearanceScreenFailure.value = StyleEditorCommandFailure(
+                StyleEditorCommandKind.RESET_SCREEN,
+                id,
+                "the style could not be read",
+            )
+            return
+        }
+        appearanceScreenPending.value = true
+        appearanceScreenFailure.value = null
+        viewModelScope.launch {
+            val result = commands.reset(StyleEditTarget(id, revision), StyleResetScope.Section(StyleSection.APP))
+            appearanceScreenFailure.value =
+                result.commandFailure(StyleEditorCommandKind.RESET_SCREEN, id)
+            appearanceScreenPending.value = false
+        }
+    }
+
+    /** Selects which composition the layout editor shows; nothing is written. */
+    fun selectNowPlayingSurface(surface: StyleEditorPlayerSurface) {
+        nowPlayingSurface.value = surface
+        nowPlayingFailure.value = null
+    }
+
+    /**
+     * TODO 8f2: moves one block one step in the selected composition's stored
+     * order through the committed edit seam (one write, one session Undo entry).
+     */
+    fun moveNowPlayingBlock(kind: NowPlayingBlockKind, offset: Int) {
+        commitNowPlaying(StyleEditorCommandKind.MOVE_BLOCK) { target, surface ->
+            commands.moveBlock(target, surface, kind, offset)
+        }
+    }
+
+    /**
+     * TODO 8f2: hides or shows one block. Hiding CONTROLS is refused by the
+     * command with a typed `Rejected` before any write, so the editor can never
+     * break the D-90 invariant; showing it again restores the stored entry.
+     */
+    fun setNowPlayingBlockVisible(kind: NowPlayingBlockKind, visible: Boolean) {
+        if (nowPlayingState.value.blocks
+                .plus(nowPlayingState.value.hiddenBlocks)
+                .firstOrNull { it.kind == kind }
+                ?.visible == visible
+        ) {
+            return
+        }
+        commitNowPlaying(StyleEditorCommandKind.SET_BLOCK_VISIBLE) { target, surface ->
+            commands.setBlockVisible(target, surface, kind, visible)
+        }
+    }
+
+    /** TODO 8f2: inserts one allowed block kind; duplicates are never offered. */
+    fun insertNowPlayingBlock(kind: NowPlayingBlockKind) {
+        commitNowPlaying(StyleEditorCommandKind.INSERT_BLOCK) { target, surface ->
+            commands.insertBlock(target, surface, kind)
+        }
+    }
+
+    /**
+     * D-110 selected block reset: restores only the selected kind from the
+     * derivation base through one committed edit; siblings keep their edits.
+     */
+    fun resetNowPlayingBlock(kind: NowPlayingBlockKind) {
+        commitNowPlaying(StyleEditorCommandKind.RESET_BLOCK) { target, surface ->
+            commands.resetSelectedEntry(
+                target,
+                surface,
+                StyleEditorSelectedEntry.Block(kind),
+            )
+        }
+    }
+
+    /**
+     * D-110 selected button reset: restores only the button at [index] from the
+     * derivation base through one committed edit; every sibling slot is kept.
+     */
+    fun resetNowPlayingButton(index: Int) {
+        commitNowPlaying(StyleEditorCommandKind.RESET_BUTTON) { target, surface ->
+            commands.resetSelectedEntry(
+                target,
+                surface,
+                StyleEditorSelectedEntry.Button(index),
+            )
+        }
+    }
+
+    /**
+     * D-103/D-118 Q15: the Now playing screen reset — screen equals section in
+     * v1, so this is one `reset(Section(NOW_PLAYING))` offered only when the
+     * stored `nowPlaying` section differs from the derivation base, leaving every
+     * APP/HOME/PAGES field untouched. Recorded as one undoable entry on commit.
+     */
+    fun resetNowPlayingScreen() {
+        if (nowPlayingPending.value) return
+        val state = nowPlayingState.value
+        if (!state.canResetScreen) return
+        val target = state.editTarget()
+        if (target == null) {
+            nowPlayingFailure.value = StyleEditorCommandFailure(
+                StyleEditorCommandKind.RESET_SCREEN,
+                state.activeId ?: "",
+                "the style could not be read",
+            )
+            return
+        }
+        nowPlayingPending.value = true
+        nowPlayingFailure.value = null
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) {
+                commands.reset(target, StyleResetScope.Section(StyleSection.NOW_PLAYING))
+            }
+            nowPlayingFailure.value = result.commandFailure(StyleEditorCommandKind.RESET_SCREEN, target.id)
+            nowPlayingPending.value = false
+        }
+    }
+
+    private fun commitNowPlaying(
+        kind: StyleEditorCommandKind,
+        command: suspend (StyleEditTarget, StyleEditorPlayerSurface) -> StyleMutationResult,
+    ) {
+        if (nowPlayingPending.value) return
+        val state = nowPlayingState.value
+        val target = state.editTarget()
+        if (target == null) {
+            nowPlayingFailure.value = StyleEditorCommandFailure(
+                kind,
+                state.activeId ?: "",
+                "the style could not be read",
+            )
+            return
+        }
+        val surface = state.surface
+        nowPlayingPending.value = true
+        nowPlayingFailure.value = null
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) { command(target, surface) }
+            nowPlayingFailure.value = result.commandFailure(kind, target.id)
+            nowPlayingPending.value = false
+        }
+    }
+
+    /**
+     * TODO 7c: moves one Home row one stored position through the committed-edit
+     * seam — one write, one session Undo entry, the D-116 Q6 auto-copy for a
+     * built-in, and the 7a `withSectionMoved` transform (`style-layout.md` §Home
+     * composition). The screen offers the button only inside the stored range;
+     * the command repeats the check before any write.
+     */
+    fun moveHomeSection(section: HomeSection, offset: Int) {
+        commitHome(StyleEditorCommandKind.MOVE_SECTION) { target ->
+            commands.moveHomeSection(target, section, offset)
+        }
+    }
+
+    /**
+     * TODO 7c: hides or shows one Home row. Hiding moves it to the Hidden rows
+     * section and keeps its stored position, so showing it back restores the
+     * order without a reset; re-selecting the stored visibility writes nothing.
+     */
+    fun setHomeSectionVisible(section: HomeSection, visible: Boolean) {
+        val current = homeState.value.rows
+            .plus(homeState.value.hiddenRows)
+            .firstOrNull { it.section == section }
+            ?: return
+        if (current.visible == visible) return
+        commitHome(StyleEditorCommandKind.SET_SECTION_VISIBLE) { target ->
+            commands.setHomeSectionVisible(target, section, visible)
+        }
+    }
+
+    /** TODO 7c: one column step for one Library list in one orientation. */
+    fun stepLibraryColumns(
+        list: LibraryList,
+        orientation: StyleEditorLibraryOrientation,
+        offset: Int,
+    ) {
+        val row = libraryState.value.rows.firstOrNull { it.list == list } ?: return
+        if (!row.canStep(orientation, offset)) return
+        commitLibrary(StyleEditorCommandKind.SET_LIBRARY_COLUMNS) { target ->
+            commands.stepLibraryColumns(target, list, orientation, offset)
+        }
+    }
+
+    private fun commitHome(
+        kind: StyleEditorCommandKind,
+        command: suspend (StyleEditTarget) -> StyleMutationResult,
+    ) {
+        if (homePending.value) return
+        val state = homeState.value
+        val target = styleTarget(state.activeId, state.revision, kind, homeFailure) ?: return
+        homePending.value = true
+        homeFailure.value = null
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) { command(target) }
+            homeFailure.value = result.commandFailure(kind, target.id)
+            homePending.value = false
+        }
+    }
+
+    private fun commitLibrary(
+        kind: StyleEditorCommandKind,
+        command: suspend (StyleEditTarget) -> StyleMutationResult,
+    ) {
+        if (libraryPending.value) return
+        val state = libraryState.value
+        val target = styleTarget(state.activeId, state.revision, kind, libraryFailure) ?: return
+        libraryPending.value = true
+        libraryFailure.value = null
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) { command(target) }
+            libraryFailure.value = result.commandFailure(kind, target.id)
+            libraryPending.value = false
+        }
+    }
+
+    private fun styleTarget(
+        id: String?,
+        revision: StyleRevision?,
+        kind: StyleEditorCommandKind,
+        failure: MutableStateFlow<StyleEditorCommandFailure?>,
+    ): StyleEditTarget? {
+        if (id != null && revision != null) return StyleEditTarget(id, revision)
+        failure.value = StyleEditorCommandFailure(kind, id ?: "", "the style could not be read")
+        return null
+    }
+
+    /**
+     * TODO 8b: inserts one template placeholder at the caret of one now-playing
+     * text slot through the committed-edit seam — exactly one `commitEdit`
+     * carrying the revision the screen last observed (the active style's stored
+     * document), so the 5d session Undo rules apply unchanged. No new UI lives
+     * here; the 8f2 editor screen calls this with its caret position.
+     */
+    fun insertTemplatePlaceholder(
+        surface: StyleEditorPlayerSurface,
+        slot: StyleEditorTextSlot,
+        caret: Int,
+        placeholder: StyleTemplatePlaceholder,
+    ) {
+        if (nowPlayingPending.value) return
+        val state = nowPlayingState.value
+        val target = state.editTarget()
+        if (target == null) {
+            templateInsertFailure.value = StyleEditorCommandFailure(
+                StyleEditorCommandKind.INSERT_TEMPLATE,
+                state.activeId ?: "",
+                "the style could not be read",
+            )
+            return
+        }
+        nowPlayingPending.value = true
+        templateInsertFailure.value = null
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) {
+                commands.insertTemplatePlaceholderAtCaret(
+                    target,
+                    surface,
+                    slot,
+                    caret,
+                    placeholder,
+                )
+            }
+            templateInsertFailure.value =
+                result.commandFailure(StyleEditorCommandKind.INSERT_TEMPLATE, target.id)
+            nowPlayingPending.value = false
+        }
+    }
+
+    /**
+     * The id and revision the editor last projected. A command never re-reads
+     * them at click time (T8R-F2): an external write between observation and
+     * click must surface as `StaleStyle`, never be transformed silently.
+     */
+    private fun StyleEditorNowPlayingState.editTarget(): StyleEditTarget? {
+        val id = activeId ?: return null
+        val revision = revision ?: return null
+        return StyleEditTarget(id, revision)
     }
 
     private fun StyleMutationResult.commandFailure(
@@ -536,7 +2293,7 @@ class StyleEditorViewModel @Inject constructor(
             StyleEditorCommandFailure(kind, id, detail)
 
         is StyleMutationResult.Partial ->
-            StyleEditorCommandFailure(kind, id, detail)
+            StyleEditorCommandFailure(kind, id, detail, partial = true)
 
         is StyleMutationResult.NotFound ->
             StyleEditorCommandFailure(kind, id, "the style is no longer available")

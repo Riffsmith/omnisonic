@@ -8,10 +8,13 @@ import app.omnisonic.feature.settings.shell.ShellPreferencesStore
 import app.omnisonic.feature.settings.shell.ShellSettingsViewModel
 import app.omnisonic.style.OmnisonicTheme
 import app.omnisonic.style.ObservableStyleTokenSource
+import app.omnisonic.style.StyleTokens
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import javax.inject.Inject
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -29,7 +32,7 @@ import java.io.File
  */
 @RunWith(RobolectricTestRunner::class)
 @HiltAndroidTest
-@Config(application = HiltTestApplication::class, sdk = [34], qualifiers = "w411dp-h891dp-420dpi")
+@Config(application = HiltTestApplication::class, sdk = [34], qualifiers = "w411dp-h891dp-night-420dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ShellGoldenTest {
 
@@ -47,6 +50,14 @@ class ShellGoldenTest {
         hiltRule.inject()
     }
 
+    /**
+     * The profile load is asynchronous, so `collectAsState(initial = tokens())`
+     * can capture the dark fallback on one run and the resolved profile on the
+     * next. Await the first resolved emission so the golden is deterministic and
+     * shows the resolved theme, not whichever frame won the race.
+     */
+    private fun resolvedTokens(): StyleTokens = runBlocking { styleTokenSource.tokenFlow.first() }
+
     @Test
     fun shellPortraitHomeEmptyState() {
         val settingsViewModel = ShellSettingsViewModel(
@@ -54,8 +65,9 @@ class ShellGoldenTest {
         )
         val providerSetupViewModel = testProviderSetupViewModel()
         val stepViewModel = testLibrarySyncStepViewModel()
+        val tokens = resolvedTokens()
         composeRule.setContent {
-            OmnisonicTheme(source = styleTokenSource) {
+            OmnisonicTheme(tokens = tokens) {
                 OmnisonicShell(
                     state = fixedShellState(hasProvider = false),
                     settingsViewModel = settingsViewModel,

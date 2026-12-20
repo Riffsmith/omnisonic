@@ -108,8 +108,8 @@ discipline). Data contract: `docs/omnisonic/search/data-layer.md` (the
   totalCount, hasMore, appending, appendFailed)`, `Empty`, `Error`. An
   append failure keeps the loaded items and raises `appendFailed`; the
   footer's inline retry re-runs `loadMore`.
-- **Screens:** `LibraryHubScreen` (entry grid, `LayoutTokens.gridColumnsFor`
-  + `hubEntryAspectRatio`, tap → `library/{section}`) and
+- **Screens:** `LibraryHubScreen` (entry grid, the resolved Albums group
+  `tokens.library.albums` + `hubEntryAspectRatio`, D-121, tap → `library/{section}`) and
   `LibrarySectionScreen` (header row with title + formatted item count →
   loading placeholder grid/rows, empty copy, error + retry, or content).
   Albums/artists/playlists render `CoverGridBody` (cover tiles +
@@ -299,3 +299,13 @@ in `ui/gesture-contract.md` §"Second bug record"); fixed and device-verified
 2026-11-11. What remains open for a **fresh install** is a second, distinct
 pattern — stalls at specific mid-list points (page boundaries) — which stays
 with `ui/scroll-performance.md` §5 P2 (paging/invalidation).
+
+## Home rows note (2026-12-01, TODO 7a0)
+
+The four Home sections (recently played, recently added, most played, favorites) read the local
+catalog through the same `*Raw` + `ProfileScope` convention as the browse queries above, but they
+are not browse pages: each is a fixed 10-row read with its own entity and ordering. `ProfileScope`
+comes from the user's hidden-provider preference through `VisibilityHomeProviderScope`, matching
+`SearchRepository` rather than browse's default pass-through — Home must not show a provider the
+user hid. Browse and Home share the exclusion binding (`instr()` over one CSV string) and nothing
+else. Semantics, deduplication and states: `../style/style-layout.md` §Home data.

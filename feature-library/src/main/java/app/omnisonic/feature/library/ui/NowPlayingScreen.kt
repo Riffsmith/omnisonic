@@ -1,10 +1,12 @@
 package app.omnisonic.feature.library.ui
 
+import android.content.res.Configuration
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -13,7 +15,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,24 +32,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.QueueMusic
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,26 +58,43 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.omnisonic.core.model.style.NowPlayingBlockKind
+import app.omnisonic.core.model.style.PlayerAction
+import app.omnisonic.core.model.style.ProgressAppearance
+import app.omnisonic.core.model.style.StyleTemplateValues
+import app.omnisonic.core.model.style.TextAlignment
 import app.omnisonic.feature.library.R
 import app.omnisonic.feature.library.nowplaying.LyricsUiState
 import app.omnisonic.feature.library.nowplaying.NowPlayingPane
 import app.omnisonic.feature.library.nowplaying.NowPlayingUiState
 import app.omnisonic.feature.library.nowplaying.NowPlayingViewModel
+import app.omnisonic.feature.library.nowplaying.PlayerActionCommands
 import app.omnisonic.feature.library.player.PlayerSheetVelocity
 import app.omnisonic.playback.api.queue.RepeatMode
 import app.omnisonic.style.BackdropSurface
 import app.omnisonic.style.GestureTwin
+import app.omnisonic.style.requiresArt
 import app.omnisonic.style.OmnisonicTheme
+import app.omnisonic.style.ResolvedPlayerText
+import app.omnisonic.style.ResolvedProgress
+import app.omnisonic.style.ResolvedSecondaryAction
+import app.omnisonic.style.ResolvedTextBlock
 import app.omnisonic.style.gestureTwins
+import app.omnisonic.style.resolveText
 import app.omnisonic.style.toEasing
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -103,6 +122,38 @@ fun NowPlayingRoute(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val pane by viewModel.pane.collectAsStateWithLifecycle()
     val lyrics by viewModel.lyrics.collectAsStateWithLifecycle()
+    val albumTitle by viewModel.albumTitle.collectAsStateWithLifecycle()
+    val commands = remember(viewModel, onOpenQueue) {
+        PlayerActionCommands(
+            viewModel = viewModel,
+            openQueue = onOpenQueue,
+            openLyrics = viewModel::togglePane,
+        )
+    }
+    val tokens = OmnisonicTheme.tokens
+    val isLandscape =
+        LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val player = if (isLandscape) {
+        tokens.nowPlaying.expanded.landscape
+    } else {
+        tokens.nowPlaying.expanded.portrait
+    }
+    // The sheet's pull-up gesture only exists while its visible twin (the
+    // secondary QUEUE action) exists (TODO 8f1): with the queue block hidden the
+    // screen hands the host a drag that ignores upward motion, so the gesture
+    // cannot open a destination the styled surface does not show.
+    val queueGestureEnabled = player.secondaryActions.any {
+        it.action == PlayerAction.OPEN_QUEUE
+    } || player.buttons.any { it.action == PlayerAction.OPEN_QUEUE }
+    val effectiveDrag = remember(sheetDrag, queueGestureEnabled) {
+        when {
+            sheetDrag == null || queueGestureEnabled -> sheetDrag
+            else -> PlayerSheetDrag(
+                onDrag = { delta -> sheetDrag.onDrag(if (delta > 0f) delta else 0f) },
+                onRelease = { velocity -> sheetDrag.onRelease(if (velocity > 0f) velocity else 0f) },
+            )
+        }
+    }
     NowPlayingScreen(
         state = state,
         onTogglePlayPause = viewModel::togglePlayPause,
@@ -114,26 +165,34 @@ fun NowPlayingRoute(
         onCollapse = onCollapse,
         onOpenQueue = onOpenQueue,
         onOpenLibrary = onOpenLibrary,
-        sheetDrag = sheetDrag,
+        sheetDrag = effectiveDrag,
         pane = pane,
         onTogglePane = viewModel::togglePane,
         lyrics = lyrics,
+        albumTitle = albumTitle,
+        onAction = commands::dispatch,
     )
 }
 
 /**
- * Expanded now-playing layout (UI_SPEC.md §3.8). State arrives exclusively
- * through [NowPlayingUiState] (mapped from the playback controller); the
- * "Subtle" backdrop stack comes from tokens. Every art gesture registers a
- * button twin (UI_SPEC.md §1.3): tap ↔ play/pause, horizontal drag ↔
- * next (right-to-left) / previous (left-to-right), drag up ↔ queue button,
- * drag down ↔ collapse button. The art follows horizontal drags up to 24 dp
- * and springs back (ui/player-ux-fixes.md §4.4).
+ * Expanded now-playing layout (UI_SPEC.md §3.8) rendered from resolved data
+ * only (TODO 8f1). State arrives exclusively through [NowPlayingUiState]; the
+ * composition — the fixed top bar, the ordered visible blocks, the secondary
+ * action row and the ordered control slots — arrives through
+ * `StyleTokens.nowPlaying.expanded`. This composable never sees a style
+ * document and never reorders, hides or invents a block.
  *
- * The art block is also the lyrics pane's home (D-23): [pane] swaps its content
- * between cover and lyrics with the `artCrossfade` token, and the secondary
- * row's lyrics button is the visible toggle. Lyrics content is a leaf, so the
- * sheet's vertical drag surface keeps working over it.
+ * Every art gesture registers a button twin (UI_SPEC.md §1.3): tap ↔
+ * play/pause, horizontal drag ↔ next (right-to-left) / previous
+ * (left-to-right), drag up ↔ queue button, drag down ↔ collapse button. The
+ * twins exist only while their visible affordances do: no ARTWORK block means
+ * no art gesture surface, and a hidden QUEUE block means no pull-up path.
+ *
+ * The art block is also the lyrics pane's home (D-23): the resolved pane swaps
+ * its content between cover and lyrics with the `artCrossfade` token, the
+ * secondary row's lyrics action is the visible toggle, and a hidden LYRICS
+ * block forces the shown pane back to the cover without touching the saved
+ * pane state.
  *
  * Vertical drags belong to the player sheet ([sheetDrag]): any vertical drag
  * on this surface moves the sheet with the finger. Without a host (goldens,
@@ -155,16 +214,65 @@ fun NowPlayingScreen(
     pane: NowPlayingPane = NowPlayingPane.COVER,
     onTogglePane: () -> Unit = {},
     lyrics: LyricsUiState = LyricsUiState(),
+    albumTitle: String? = null,
+    onAction: (PlayerAction) -> Unit = { action ->
+        previewPlayerAction(
+            action = action,
+            state = state,
+            onTogglePlayPause = onTogglePlayPause,
+            onNext = onNext,
+            onPrevious = onPrevious,
+            onSeek = onSeek,
+            onToggleShuffle = onToggleShuffle,
+            onCycleRepeat = onCycleRepeat,
+            onOpenQueue = onOpenQueue,
+            onTogglePane = onTogglePane,
+        )
+    },
+    backdropArtSource: BackdropArtSource = CoilBackdropArtSource,
+    backdropArtDispatcher: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.IO,
+    // D-120: the host is edge-to-edge so the backdrop paints to every window
+    // edge. Interactive content keeps the safe-drawing inset itself, in both hosts.
+    contentInsets: WindowInsets = WindowInsets.safeDrawing,
 ) {
     val tokens = OmnisonicTheme.tokens
+    val isLandscape =
+        LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val player = if (isLandscape) {
+        tokens.nowPlaying.expanded.landscape
+    } else {
+        tokens.nowPlaying.expanded.portrait
+    }
+    val text = player.resolveText(
+        StyleTemplateValues(
+            title = state.entry?.title,
+            artist = state.entry?.artistName,
+            album = albumTitle,
+        ),
+    )
+    val model = nowPlayingRenderModel(player, pane)
     val dragThresholdPx = with(LocalDensity.current) { tokens.spacing.xxl.toPx() }
-    BackdropSurface(modifier = Modifier.fillMaxSize()) {
+    // T8E1-101: only stacks that paint or tint with the cover fetch it.
+    val backdropStack = tokens.effects.backdropStack
+    val backdropArt = rememberBackdropArt(
+        cover = state.entry?.cover?.takeIf { backdropStack.requiresArt() },
+        ioDispatcher = backdropArtDispatcher,
+        source = backdropArtSource,
+    )
+    BackdropSurface(
+        modifier = Modifier.fillMaxSize(),
+        stack = backdropStack,
+        artColor = backdropArt.color,
+        artBitmap = backdropArt.bitmap,
+        artLuminanceBound = backdropArt.luminanceUpperBound,
+    ) {
         Surface(
             modifier = Modifier
                 .fillMaxSize()
                 .playerSheetDrag(
                     thresholdPx = dragThresholdPx,
                     sheetDrag = sheetDrag,
+                    queueSwipeEnabled = model.sheetQueueGestureEnabled,
                     onOpenQueue = onOpenQueue,
                     onCollapse = onCollapse,
                 ),
@@ -172,45 +280,18 @@ fun NowPlayingScreen(
             contentColor = MaterialTheme.colorScheme.onBackground,
         ) {
             if (state.isEmpty) {
-                NowPlayingEmpty(onOpenLibrary = onOpenLibrary)
+                NowPlayingEmpty(
+                    onOpenLibrary = onOpenLibrary,
+                    modifier = Modifier.windowInsetsPadding(contentInsets),
+                )
             } else {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .windowInsetsPadding(contentInsets)
                         .padding(horizontal = tokens.layout.pagePadding),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = tokens.layout.listRowMinHeight),
-                    ) {
-                        IconButton(onClick = onCollapse) {
-                            Icon(
-                                imageVector = Icons.Filled.KeyboardArrowDown,
-                                contentDescription = stringResource(R.string.now_playing_collapse),
-                            )
-                        }
-                        Spacer(Modifier.width(tokens.spacing.sm))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = state.entry?.title.orEmpty(),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            state.entry?.artistName?.let { artist ->
-                                Text(
-                                    text = artist,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
+                    TopBar(onCollapse = onCollapse, text = text)
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
@@ -218,65 +299,186 @@ fun NowPlayingScreen(
                             .weight(1f)
                             .fillMaxWidth(),
                     ) {
-                        val crossfade = tokens.motion.artCrossfade
-                        Crossfade(
-                            targetState = pane,
-                            animationSpec = tween(
-                                durationMillis = (crossfade.durationMs *
-                                    tokens.motion.durationScale).roundToInt(),
-                                easing = tokens.motion.easingProfile.toEasing(),
-                            ),
-                            label = "nowPlayingPane",
-                        ) { shownPane ->
-                            when (shownPane) {
-                                NowPlayingPane.COVER -> NowPlayingArt(
-                                    state = state,
-                                    onTogglePlayPause = onTogglePlayPause,
-                                    onNext = onNext,
-                                    onPrevious = onPrevious,
-                                    onCollapse = onCollapse,
-                                    onOpenQueue = onOpenQueue,
+                        model.contentBlocks.forEach { kind ->
+                            when (kind) {
+                                NowPlayingBlockKind.ARTWORK -> {
+                                    ArtHost(
+                                        state = state,
+                                        pane = model.effectivePane,
+                                        lyrics = lyrics,
+                                        onTogglePlayPause = onTogglePlayPause,
+                                        onNext = onNext,
+                                        onPrevious = onPrevious,
+                                        onCollapse = onCollapse,
+                                        onOpenQueue = onOpenQueue,
+                                        previousEnabled = model.artPreviousEnabled,
+                                        nextEnabled = model.artNextEnabled,
+                                        queueEnabled = model.artQueueEnabled,
+                                    )
+                                    Spacer(Modifier.height(tokens.spacing.lg))
+                                }
+
+                                NowPlayingBlockKind.TITLE -> ResolvedText(
+                                    block = text.title,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
-                                NowPlayingPane.LYRICS -> LyricsPane(lyrics)
+
+                                NowPlayingBlockKind.SUBTITLE -> ResolvedText(
+                                    block = text.subtitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = tokens.spacing.xs),
+                                )
+
+                                NowPlayingBlockKind.PROGRESS,
+                                NowPlayingBlockKind.CONTROLS,
+                                NowPlayingBlockKind.QUEUE,
+                                NowPlayingBlockKind.LYRICS,
+                                -> Unit
                             }
                         }
-                        Spacer(Modifier.height(tokens.spacing.lg))
-                        Text(
-                            text = state.entry?.title.orEmpty(),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        state.entry?.artistName?.let { artist ->
-                            Text(
-                                text = artist,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(top = tokens.spacing.xs),
+                    }
+                    model.bottomBlocks.forEach { kind ->
+                        when (kind) {
+                            NowPlayingBlockKind.PROGRESS -> SeekRow(
+                                state = state,
+                                progress = player.progress,
+                                onSeek = onSeek,
                             )
+
+                            NowPlayingBlockKind.CONTROLS -> NowPlayingButtonSlots(
+                                buttons = model.buttons,
+                                onAction = onAction,
+                                isPlaying = state.isPlaying,
+                                shuffleEnabled = state.shuffleEnabled,
+                                repeatMode = state.repeatMode,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = tokens.spacing.sm),
+                                overflowActions = model.overflowActions,
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                            )
+
+                            else -> Unit
                         }
                     }
-                    SeekRow(state = state, onSeek = onSeek)
-                    TransportRow(
-                        state = state,
-                        onTogglePlayPause = onTogglePlayPause,
-                        onNext = onNext,
-                        onPrevious = onPrevious,
-                        onToggleShuffle = onToggleShuffle,
-                        onCycleRepeat = onCycleRepeat,
-                    )
-                    SecondaryRow(
-                        onOpenQueue = onOpenQueue,
-                        onTogglePane = onTogglePane,
-                        lyricsShown = pane == NowPlayingPane.LYRICS,
-                    )
+                    if (model.secondaryActions.isNotEmpty()) {
+                        SecondaryRow(
+                            actions = model.secondaryActions,
+                            pane = model.effectivePane,
+                            onAction = onAction,
+                        )
+                    }
                 }
             }
+        }
+    }
+}
+
+/**
+ * The fixed top bar (8a §1.2): resolved text outside the block list, so hiding
+ * TITLE/SUBTITLE never moves it and it never reorders a block. Its default keeps
+ * the shipped row geometry (`listRowMinHeight`, one start-aligned line each).
+ */
+@Composable
+private fun TopBar(
+    onCollapse: () -> Unit,
+    text: ResolvedPlayerText,
+) {
+    val tokens = OmnisonicTheme.tokens
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = tokens.layout.listRowMinHeight),
+    ) {
+        IconButton(onClick = onCollapse) {
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowDown,
+                contentDescription = stringResource(R.string.now_playing_collapse),
+            )
+        }
+        Spacer(Modifier.width(tokens.spacing.sm))
+        Column(modifier = Modifier.weight(1f)) {
+            ResolvedText(
+                block = text.topBarTitle,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (text.topBarSubtitle.text.isNotEmpty()) {
+                ResolvedText(
+                    block = text.topBarSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResolvedText(
+    block: ResolvedTextBlock,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = block.text,
+        style = style,
+        color = color,
+        textAlign = block.alignment.toTextAlign(),
+        maxLines = block.maxLines,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.fillMaxWidth(),
+    )
+}
+
+private fun TextAlignment.toTextAlign(): TextAlign = when (this) {
+    TextAlignment.START -> TextAlign.Start
+    TextAlignment.CENTER -> TextAlign.Center
+    TextAlignment.END -> TextAlign.End
+}
+
+@Composable
+private fun ArtHost(
+    state: NowPlayingUiState,
+    pane: NowPlayingPane,
+    lyrics: LyricsUiState,
+    onTogglePlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onCollapse: () -> Unit,
+    onOpenQueue: () -> Unit,
+    previousEnabled: Boolean,
+    nextEnabled: Boolean,
+    queueEnabled: Boolean,
+) {
+    val tokens = OmnisonicTheme.tokens
+    val crossfade = tokens.motion.artCrossfade
+    Crossfade(
+        targetState = pane,
+        animationSpec = tween(
+            durationMillis = (crossfade.durationMs * tokens.motion.durationScale).roundToInt(),
+            easing = tokens.motion.easingProfile.toEasing(),
+        ),
+        label = "nowPlayingPane",
+    ) { shownPane ->
+        when (shownPane) {
+            NowPlayingPane.COVER -> NowPlayingArt(
+                state = state,
+                onTogglePlayPause = onTogglePlayPause,
+                onNext = onNext,
+                onPrevious = onPrevious,
+                onCollapse = onCollapse,
+                onOpenQueue = onOpenQueue,
+                previousEnabled = previousEnabled,
+                nextEnabled = nextEnabled,
+                queueEnabled = queueEnabled,
+            )
+
+            NowPlayingPane.LYRICS -> LyricsPane(lyrics)
         }
     }
 }
@@ -289,6 +491,9 @@ private fun NowPlayingArt(
     onPrevious: () -> Unit,
     onCollapse: () -> Unit,
     onOpenQueue: () -> Unit,
+    previousEnabled: Boolean,
+    nextEnabled: Boolean,
+    queueEnabled: Boolean,
 ) {
     val tokens = OmnisonicTheme.tokens
     val playPauseLabel = stringResource(R.string.now_playing_play_pause)
@@ -296,14 +501,26 @@ private fun NowPlayingArt(
     val nextLabel = stringResource(R.string.now_playing_next)
     val queueLabel = stringResource(R.string.now_playing_queue)
     val collapseLabel = stringResource(R.string.now_playing_collapse)
-    val twins = remember(playPauseLabel, previousLabel, nextLabel, queueLabel, collapseLabel) {
-        listOf(
-            GestureTwin(GESTURE_ART_TAP, playPauseLabel, playPauseLabel),
-            GestureTwin(GESTURE_ART_PREVIOUS, previousLabel, previousLabel),
-            GestureTwin(GESTURE_ART_NEXT, nextLabel, nextLabel),
-            GestureTwin(GESTURE_ART_QUEUE, queueLabel, queueLabel),
-            GestureTwin(GESTURE_ART_COLLAPSE, collapseLabel, collapseLabel),
-        )
+    // D-90: a gesture never outlives its visible twin (TODO 8c T8C-03).
+    // Play/pause and collapse stay while their fixed/backstop controls exist;
+    // previous, next and queue follow the resolved visible action set.
+    val twins = remember(
+        playPauseLabel,
+        previousLabel,
+        nextLabel,
+        queueLabel,
+        collapseLabel,
+        previousEnabled,
+        nextEnabled,
+        queueEnabled,
+    ) {
+        buildList {
+            add(GestureTwin(GESTURE_ART_TAP, playPauseLabel, playPauseLabel))
+            if (previousEnabled) add(GestureTwin(GESTURE_ART_PREVIOUS, previousLabel, previousLabel))
+            if (nextEnabled) add(GestureTwin(GESTURE_ART_NEXT, nextLabel, nextLabel))
+            if (queueEnabled) add(GestureTwin(GESTURE_ART_QUEUE, queueLabel, queueLabel))
+            add(GestureTwin(GESTURE_ART_COLLAPSE, collapseLabel, collapseLabel))
+        }
     }
     val performTwin: (String) -> Unit = { gestureId ->
         when (gestureId) {
@@ -332,7 +549,7 @@ private fun NowPlayingArt(
             .size(tokens.imagery.nowPlayingArtSize)
             .gestureTwins(twins, performTwin)
             // Horizontal only: vertical drags belong to the player sheet.
-            .pointerInput(Unit) {
+            .pointerInput(previousEnabled, nextEnabled) {
                 var dx = 0f
                 detectHorizontalDragGestures(
                     onDragStart = {
@@ -348,9 +565,10 @@ private fun NowPlayingArt(
                         dragging = false
                         nudgeTargetPx = 0f
                         if (abs(dx) >= dragThresholdPx) {
-                            performTwin(
-                                if (dx < 0f) GESTURE_ART_NEXT else GESTURE_ART_PREVIOUS,
-                            )
+                            when {
+                                dx < 0f && nextEnabled -> performTwin(GESTURE_ART_NEXT)
+                                dx > 0f && previousEnabled -> performTwin(GESTURE_ART_PREVIOUS)
+                            }
                         }
                     },
                     onDragCancel = {
@@ -375,127 +593,132 @@ private fun NowPlayingArt(
     }
 }
 
+/**
+ * The PROGRESS block composed from the resolved progress (TODO 8d/8f1): the
+ * appearance is authoritative, so a SLIDER keeps the M3 slider and a HAIRLINE
+ * draws the resolved height with the resolved track/active colours. Elapsed is
+ * always shown; the remaining label follows `showRemainingTime`.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SeekRow(
     state: NowPlayingUiState,
+    progress: ResolvedProgress,
     onSeek: (Long) -> Unit,
 ) {
-    val tokens = OmnisonicTheme.tokens
     val duration = state.durationMs ?: 0L
     val canSeek = duration > 0L
-    var scrubMs by remember(state.entry?.queueItemId) { mutableStateOf<Float?>(null) }
+    // T8D-05: a scrub belongs to one queue item *and* one resolved appearance.
+    // If the Slider leaves composition mid-drag its value must be discarded,
+    // not left driving the hairline.
+    var scrubMs by remember(state.entry?.queueItemId, progress.appearance) {
+        mutableStateOf<Float?>(null)
+    }
+    LaunchedEffect(canSeek, progress.appearance) {
+        if (!canSeek) scrubMs = null
+    }
     val shownMs = scrubMs ?: state.positionMs.toFloat()
+    // T8D-04: one bounded display position for the track and both labels, so an
+    // over-duration or negative position can never print a value the visual
+    // progress does not represent.
+    val displayMs = if (duration > 0L) {
+        shownMs.coerceIn(0f, duration.toFloat())
+    } else {
+        shownMs.coerceAtLeast(0f)
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
-        Slider(
-            value = shownMs.coerceIn(0f, duration.coerceAtLeast(1L).toFloat()),
-            onValueChange = { if (canSeek) scrubMs = it },
-            onValueChangeFinished = {
-                scrubMs?.let { onSeek(it.toLong()) }
-                scrubMs = null
-            },
-            enabled = canSeek,
-            valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
-            colors = SliderDefaults.colors(
-                thumbColor = tokens.colors.progressActive,
-                activeTrackColor = tokens.colors.progressActive,
-                inactiveTrackColor = tokens.colors.progressTrack,
-            ),
-            modifier = Modifier.fillMaxWidth(),
-        )
+        when (progress.appearance) {
+            ProgressAppearance.SLIDER -> {
+                val sliderColors = SliderDefaults.colors(
+                    thumbColor = progress.activeColor,
+                    activeTrackColor = progress.activeColor,
+                    inactiveTrackColor = progress.trackColor,
+                )
+                Slider(
+                    value = displayMs,
+                    onValueChange = { if (canSeek) scrubMs = it },
+                    onValueChangeFinished = {
+                        scrubMs?.let { onSeek(it.toLong()) }
+                        scrubMs = null
+                    },
+                    enabled = canSeek,
+                    valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
+                    colors = sliderColors,
+                    // T8D-03: the resolved height is the track thickness. The
+                    // 4 dp default is the stock M3 track, so the approved
+                    // appearance is unchanged.
+                    track = { sliderState ->
+                        SliderDefaults.Track(
+                            sliderState = sliderState,
+                            modifier = Modifier
+                                .height(progress.heightDp)
+                                .testTag(NOW_PLAYING_PROGRESS_TRACK_TAG),
+                            colors = sliderColors,
+                            enabled = canSeek,
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            ProgressAppearance.HAIRLINE -> {
+                val fraction = if (duration > 0L) {
+                    (displayMs / duration).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(progress.heightDp)
+                        // T8D-03: the compact hairline already publishes this
+                        // range info; the expanded one now shares the same
+                        // non-interactive progress-semantics contract.
+                        .semantics {
+                            progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                        }
+                        .testTag(NOW_PLAYING_PROGRESS_HAIRLINE_TAG)
+                        .background(progress.trackColor),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fraction)
+                            .fillMaxHeight()
+                            .background(progress.activeColor),
+                    )
+                }
+            }
+        }
         Row(
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(
-                text = formatDuration(shownMs.toLong().coerceAtLeast(0L)),
-                style = tokens.typography.caption.toTextStyle(),
+                text = formatDuration(displayMs.toLong()),
+                style = progress.labelStyle.toTextStyle(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Text(
-                text = formatDuration((duration - shownMs.toLong()).coerceAtLeast(0L)),
-                style = tokens.typography.caption.toTextStyle(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (progress.showRemainingTime) {
+                Text(
+                    text = formatDuration((duration - displayMs.toLong()).coerceAtLeast(0L)),
+                    style = progress.labelStyle.toTextStyle(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
 
-@Composable
-private fun TransportRow(
-    state: NowPlayingUiState,
-    onTogglePlayPause: () -> Unit,
-    onNext: () -> Unit,
-    onPrevious: () -> Unit,
-    onToggleShuffle: () -> Unit,
-    onCycleRepeat: () -> Unit,
-) {
-    val tokens = OmnisonicTheme.tokens
-    Row(
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = tokens.spacing.sm),
-    ) {
-        IconButton(onClick = onToggleShuffle) {
-            Icon(
-                imageVector = Icons.Filled.Shuffle,
-                contentDescription = stringResource(R.string.now_playing_shuffle),
-                tint = if (state.shuffleEnabled) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
-        }
-        IconButton(onClick = onPrevious) {
-            Icon(
-                imageVector = Icons.Filled.SkipPrevious,
-                contentDescription = stringResource(R.string.now_playing_previous),
-            )
-        }
-        FilledIconButton(
-            onClick = onTogglePlayPause,
-            modifier = Modifier.size(tokens.layout.listRowMinHeight),
-        ) {
-            Icon(
-                imageVector = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                contentDescription = stringResource(R.string.now_playing_play_pause),
-            )
-        }
-        IconButton(onClick = onNext) {
-            Icon(
-                imageVector = Icons.Filled.SkipNext,
-                contentDescription = stringResource(R.string.now_playing_next),
-            )
-        }
-        IconButton(onClick = onCycleRepeat) {
-            Icon(
-                imageVector = if (state.repeatMode == RepeatMode.ONE) {
-                    Icons.Filled.RepeatOne
-                } else {
-                    Icons.Filled.Repeat
-                },
-                contentDescription = if (state.repeatMode == RepeatMode.ONE) {
-                    stringResource(R.string.now_playing_repeat_one)
-                } else {
-                    stringResource(R.string.now_playing_repeat)
-                },
-                tint = if (state.repeatMode == RepeatMode.OFF) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.primary
-                },
-            )
-        }
-    }
-}
-
+/**
+ * One secondary row for the resolved QUEUE/LYRICS actions (8a §1.3), in
+ * document order. A hidden block has no action here, so it has no row entry and
+ * no gesture twin.
+ */
 @Composable
 private fun SecondaryRow(
-    onOpenQueue: () -> Unit,
-    onTogglePane: () -> Unit,
-    lyricsShown: Boolean,
+    actions: List<ResolvedSecondaryAction>,
+    pane: NowPlayingPane,
+    onAction: (PlayerAction) -> Unit,
 ) {
     val tokens = OmnisonicTheme.tokens
     Row(
@@ -505,25 +728,34 @@ private fun SecondaryRow(
             .fillMaxWidth()
             .padding(bottom = tokens.spacing.sm),
     ) {
-        IconButton(onClick = onOpenQueue) {
-            Icon(
-                imageVector = Icons.Filled.QueueMusic,
-                contentDescription = stringResource(R.string.now_playing_queue),
-            )
-        }
-        Spacer(Modifier.width(tokens.spacing.lg))
-        IconButton(onClick = onTogglePane) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.Notes,
-                contentDescription = stringResource(R.string.now_playing_lyrics),
-                tint = if (lyricsShown) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
+        actions.forEachIndexed { index, action ->
+            if (index > 0) Spacer(Modifier.width(tokens.spacing.lg))
+            IconButton(onClick = { onAction(action.action) }) {
+                Icon(
+                    imageVector = when (action.action) {
+                        PlayerAction.OPEN_QUEUE -> Icons.Filled.QueueMusic
+                        PlayerAction.OPEN_LYRICS -> Icons.AutoMirrored.Filled.Notes
+                        else -> Icons.Filled.MoreVert
+                    },
+                    contentDescription = secondaryActionLabel(action.action),
+                    tint = when {
+                        action.action == PlayerAction.OPEN_LYRICS && pane == NowPlayingPane.LYRICS ->
+                            MaterialTheme.colorScheme.primary
+                        action.action == PlayerAction.OPEN_LYRICS ->
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        else -> LocalContentColor.current
+                    },
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun secondaryActionLabel(action: PlayerAction): String = when (action) {
+    PlayerAction.OPEN_QUEUE -> stringResource(R.string.now_playing_queue)
+    PlayerAction.OPEN_LYRICS -> stringResource(R.string.now_playing_lyrics)
+    else -> ""
 }
 
 /**
@@ -568,9 +800,12 @@ private fun LyricsPane(lyrics: LyricsUiState) {
 }
 
 @Composable
-private fun NowPlayingEmpty(onOpenLibrary: () -> Unit) {
+private fun NowPlayingEmpty(
+    onOpenLibrary: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val tokens = OmnisonicTheme.tokens
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.md),
@@ -600,12 +835,14 @@ private fun NowPlayingEmpty(onOpenLibrary: () -> Unit) {
  * drag once it is vertical-dominant and no child consumed it, moves the sheet
  * live, and on release hands the velocity to the host. Without a host the
  * gesture settles by the `SpacingTokens.xxl` threshold, which is the button
- * twin's drag default.
+ * twin's drag default. [queueSwipeEnabled] is false when the resolved layout has
+ * no visible QUEUE action, so the pull-up path disappears with its twin.
  */
 @Composable
 private fun Modifier.playerSheetDrag(
     thresholdPx: Float,
     sheetDrag: PlayerSheetDrag?,
+    queueSwipeEnabled: Boolean,
     onOpenQueue: () -> Unit,
     onCollapse: () -> Unit,
 ): Modifier {
@@ -613,6 +850,7 @@ private fun Modifier.playerSheetDrag(
     // them through state keeps the pointer handler (and any drag in flight)
     // alive across those recompositions.
     val currentDrag = rememberUpdatedState(sheetDrag)
+    val currentQueueSwipe = rememberUpdatedState(queueSwipeEnabled)
     val currentOpenQueue = rememberUpdatedState(onOpenQueue)
     val currentCollapse = rememberUpdatedState(onCollapse)
     return pointerInput(thresholdPx) {
@@ -649,7 +887,8 @@ private fun Modifier.playerSheetDrag(
                             drag.onRelease(tracker.velocityY())
                         } else {
                             when {
-                                dy <= -thresholdPx -> currentOpenQueue.value()
+                                dy <= -thresholdPx && currentQueueSwipe.value ->
+                                    currentOpenQueue.value()
                                 dy >= thresholdPx -> currentCollapse.value()
                             }
                         }
@@ -660,6 +899,49 @@ private fun Modifier.playerSheetDrag(
         }
     }
 }
+
+/**
+ * Preview/test fallback for a slot dispatch (goldens and previews pass no
+ * host). Production supplies [PlayerActionCommands.dispatch] from
+ * [NowPlayingRoute], which stays the only production action matrix (TODO 8c).
+ */
+private fun previewPlayerAction(
+    action: PlayerAction,
+    state: NowPlayingUiState,
+    onTogglePlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onTogglePane: () -> Unit,
+) {
+    when (action) {
+        PlayerAction.NONE -> Unit
+        PlayerAction.PLAY_PAUSE -> onTogglePlayPause()
+        PlayerAction.PREVIOUS -> onPrevious()
+        PlayerAction.NEXT -> onNext()
+        PlayerAction.SHUFFLE -> onToggleShuffle()
+        PlayerAction.REPEAT -> onCycleRepeat()
+        PlayerAction.SEEK_BACK_10 -> onSeek((state.positionMs - 10_000L).coerceAtLeast(0L))
+        PlayerAction.SEEK_FORWARD_10 -> onSeek(state.positionMs + 10_000L)
+        PlayerAction.OPEN_QUEUE -> onOpenQueue()
+        PlayerAction.OPEN_LYRICS -> onTogglePane()
+        PlayerAction.STOP -> error(
+            "STOP is confirmed in its slot and dispatched by PlayerActionCommands (D-89)",
+        )
+        PlayerAction.FAVORITE,
+        PlayerAction.SLEEP_TIMER,
+        -> throw IllegalArgumentException("action '${action.name}' is not supported (D-89)")
+    }
+}
+
+/** Test/consumer seam for the rendered slider track geometry (T8D-03). */
+internal const val NOW_PLAYING_PROGRESS_TRACK_TAG = "now-playing-progress-track"
+
+/** Test/consumer seam for the rendered expanded hairline geometry (T8D-03). */
+internal const val NOW_PLAYING_PROGRESS_HAIRLINE_TAG = "now-playing-progress-hairline"
 
 private const val GESTURE_ART_TAP = "art-tap"
 private const val GESTURE_ART_PREVIOUS = "art-previous"

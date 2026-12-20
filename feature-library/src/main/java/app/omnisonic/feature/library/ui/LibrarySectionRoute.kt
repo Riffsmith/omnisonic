@@ -32,12 +32,12 @@ fun LibrarySectionRoute(
             LibrarySectionScreen(
                 section = section,
                 state = state,
-                showGridPlaceholder = true,
                 onRetry = { viewModel.load(section) },
                 modifier = modifier,
-            ) { content ->
+            ) { content, geometry ->
                 CoverGridBody(
                     content = content,
+                    geometry = geometry,
                     itemKey = { it.id },
                     cover = { album -> album.imagePath?.let { CoverImageKey(album.providerId, it) } },
                     title = { it.title },
@@ -54,12 +54,12 @@ fun LibrarySectionRoute(
             LibrarySectionScreen(
                 section = section,
                 state = state,
-                showGridPlaceholder = true,
                 onRetry = { viewModel.load(section) },
                 modifier = modifier,
-            ) { content ->
+            ) { content, geometry ->
                 CoverGridBody(
                     content = content,
+                    geometry = geometry,
                     itemKey = { it.id },
                     cover = { artist -> artist.imagePath?.let { CoverImageKey(artist.providerId, it) } },
                     title = { it.title },
@@ -76,12 +76,12 @@ fun LibrarySectionRoute(
             LibrarySectionScreen(
                 section = section,
                 state = state,
-                showGridPlaceholder = true,
                 onRetry = { viewModel.load(section) },
                 modifier = modifier,
-            ) { content ->
+            ) { content, geometry ->
                 CoverGridBody(
                     content = content,
+                    geometry = geometry,
                     itemKey = { it.id },
                     cover = null,
                     title = { it.title },
@@ -99,10 +99,9 @@ fun LibrarySectionRoute(
             LibrarySectionScreen(
                 section = section,
                 state = state,
-                showGridPlaceholder = false,
                 onRetry = { viewModel.load(section) },
                 modifier = modifier,
-            ) { content ->
+            ) { content, _ ->
                 SongListBody(
                     content = content,
                     onSongClick = viewModel::playFrom,
@@ -117,12 +116,12 @@ fun LibrarySectionRoute(
             LibrarySectionScreen(
                 section = section,
                 state = state,
-                showGridPlaceholder = true,
                 onRetry = { viewModel.load(section) },
                 modifier = modifier,
-            ) { content ->
+            ) { content, geometry ->
                 CoverGridBody(
                     content = content,
+                    geometry = geometry,
                     itemKey = { it.id },
                     cover = { playlist -> playlist.imagePath?.let { CoverImageKey(playlist.providerId, it) } },
                     title = { it.title },

@@ -78,6 +78,17 @@ class ShellPreferencesStoreTest {
     }
 
     @Test
+    fun `the style offer is unseen by default and marked when presented (D-123)`() = runTest {
+        val store = newStore()
+
+        assertThat(store.preferences.first().styleOfferSeen).isFalse()
+
+        store.markStyleOfferSeen()
+
+        assertThat(store.preferences.first().styleOfferSeen).isTrue()
+    }
+
+    @Test
     fun `visible tabs persist and empty writes fall back to defaults`() = runTest {
         val store = newStore()
 

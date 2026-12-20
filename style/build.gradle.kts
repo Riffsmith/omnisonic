@@ -31,6 +31,7 @@ dependencies {
     api(libs.androidx.compose.material3)
     implementation(libs.moshi)
     implementation(libs.moshi.kotlin)
+    implementation(libs.material.color.utilities)
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(libs.truth)
