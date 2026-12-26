@@ -286,36 +286,17 @@ class OmniPlayerImplTest {
     }
 
     @Test
-    fun `fade pause and resume arm the sink fade`() {
+    fun `pause and resume take effect immediately without a deferred sink action`() {
         val player = newPlayer()
         serveWav()
         player.play(httpStream(), entry())
         await("ready") { player.exposedPlayer().playbackState == Player.STATE_READY }
 
-        player.fadePause()
-        assertThat(processors.fade.isActive()).isTrue()
-        shadowOf(Looper.getMainLooper()).runToEndOfTasks()
+        player.pause()
         assertThat(player.exposedPlayer().playWhenReady).isFalse()
 
-        player.fadeResume()
-        assertThat(processors.fade.isActive()).isTrue()
+        player.resume()
         assertThat(player.exposedPlayer().playWhenReady).isTrue()
-    }
-
-    @Test
-    fun `zero fade falls back to an immediate pause`() = runBlocking<Unit> {
-        settings.setShortFadeMs(0)
-        settings.setMono(true)
-        val player = newPlayer()
-        serveWav()
-        player.play(httpStream(), entry())
-        await("ready") { player.exposedPlayer().playbackState == Player.STATE_READY }
-        await("settings applied") { processors.mono.isEnabled }
-
-        player.fadePause()
-
-        assertThat(processors.fade.isIdle()).isTrue()
-        assertThat(player.exposedPlayer().playWhenReady).isFalse()
     }
 
     @Test
@@ -785,7 +766,6 @@ class OmniPlayerImplTest {
         player.pause()
         player.resume()
         player.seekTo(10)
-        player.fadePause()
         player.applyEngineConfig(EngineConfig())
 
         assertThat(server.requestCount).isEqualTo(0)

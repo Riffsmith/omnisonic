@@ -21,6 +21,7 @@ import app.omnisonic.core.model.text.TextNormalizer
 import app.omnisonic.provider.api.AlbumListType
 import app.omnisonic.provider.api.AllowAllRunGate
 import app.omnisonic.provider.api.MediaProvider
+import app.omnisonic.provider.api.ProviderAlbum
 import app.omnisonic.provider.api.ProviderAlbumRequest
 import app.omnisonic.provider.api.ProviderAuthException
 import app.omnisonic.provider.api.ProviderRunGate
@@ -141,6 +142,9 @@ class SubsonicLibrarySyncer(
             if (full) {
                 publishPhase(LibrarySyncPhase.PRUNE, started)
                 pruneSkippedReason = prune(knownSongCount, seen, runId)
+            } else {
+                if (watermark != null) reconcileDiffDeletions(runId, seen)
+                pruneUnlistedMetadata(runId)
             }
             val message = pruneSkippedReason?.let { "prune skipped: $it" }
             database.withTransaction {
@@ -208,7 +212,7 @@ class SubsonicLibrarySyncer(
 
     private suspend fun diffWatermark(): Long? {
         val status = database.syncStatusDao().selectByProvider(providerId) ?: return null
-        return listOfNotNull(status.lastDiffSyncAt, status.lastFullSyncAt).minOrNull()
+        return listOfNotNull(status.lastDiffSyncAt, status.lastFullSyncAt).maxOrNull()
     }
 
     /**
@@ -328,6 +332,7 @@ class SubsonicLibrarySyncer(
         albumExternalId: String,
         runId: Long,
         seen: WalkSeen,
+        pruneMissing: Boolean = false,
     ): Boolean {
         seen.albumIds += albumExternalId
         val details = provider.getAlbum(albumExternalId)
@@ -435,6 +440,10 @@ class SubsonicLibrarySyncer(
                         )
                     }
                 }
+            }
+            if (pruneMissing) {
+                val reportedIds = details.songs.map { it.externalId }.toSet()
+                pruneSongs(songDao.selectByAlbum(albumId).filter { it.externalId !in reportedIds })
             }
         }
         return true
@@ -574,6 +583,102 @@ class SubsonicLibrarySyncer(
      * responding server is caught by the fetch-failure guard with an accurate
      * reason.
      */
+    /**
+     * Deletion reconciliation for diff sync. Lists every album the server still
+     * has and compares it with the local rows: albums missing from the listing
+     * are pruned under the same delete/tombstone rules as a full prune, and
+     * albums whose listed song count changed are refetched so removed tracks
+     * disappear without a full resync. The listing is skipped when the server
+     * reports no albums or fewer than half the local album count, matching the
+     * full-prune safety posture for a broken or partial listing.
+     */
+    private suspend fun reconcileDiffDeletions(runId: Long, seen: WalkSeen) {
+        val localAlbums = database.albumDao().selectByProvider(providerId)
+            .filter { it.externalId != null }
+        if (localAlbums.isEmpty()) return
+        val listed = listAllAlbums()
+        if (listed.isEmpty()) return
+        if (listed.size * 2 < localAlbums.size) return
+        val listedById = listed.associateBy { it.externalId }
+        val localById = localAlbums.associateBy { it.externalId!! }
+        for (listedAlbum in listedById.values) {
+            val local = localById[listedAlbum.externalId] ?: continue
+            val listedCount = listedAlbum.songCount ?: continue
+            if (listedCount != local.songCount) {
+                syncAlbumWithSongs(listedAlbum.externalId, runId, seen, pruneMissing = true)
+            }
+        }
+        val vanished = localAlbums.filter { it.externalId !in listedById }
+        if (vanished.isEmpty()) return
+        database.withTransaction {
+            vanished.forEach { album -> pruneVanishedAlbum(album) }
+        }
+    }
+
+    private suspend fun listAllAlbums(): List<ProviderAlbum> {
+        val pageSize = ProviderAlbumRequest.DEFAULT_PAGE_SIZE
+        val albums = mutableListOf<ProviderAlbum>()
+        var offset = 0
+        while (true) {
+            val page = provider.listAlbums(
+                ProviderAlbumRequest(
+                    type = AlbumListType.ALPHABETICAL_BY_NAME,
+                    size = pageSize,
+                    offset = offset,
+                ),
+            )
+            if (page.isEmpty()) break
+            albums += page
+            if (page.size < pageSize) break
+            offset += page.size
+        }
+        return albums
+    }
+
+    private suspend fun pruneVanishedAlbum(album: AlbumEntity) {
+        val songDao = database.songDao()
+        pruneSongs(songDao.selectByAlbum(album.id))
+        if (songDao.selectByAlbum(album.id).isNotEmpty()) return
+        database.chapterDao().deleteByAlbumIds(listOf(album.id))
+        database.albumArtistDao().deleteByAlbumIds(listOf(album.id))
+        database.albumDao().deleteById(album.id)
+    }
+
+    /** Same delete/tombstone rules as [prune], scoped to the songs passed in. */
+    private suspend fun pruneSongs(songs: List<SongEntity>) {
+        if (songs.isEmpty()) return
+        val tombstoneIds = mutableListOf<Long>()
+        val deletableIds = mutableListOf<Long>()
+        for (song in songs) {
+            val externalId = song.externalId ?: continue
+            val protected = song.playCount > 0 ||
+                song.userRating != null ||
+                song.resumeMs != null ||
+                song.windowStartMs != null ||
+                song.windowEndMs != null ||
+                database.outboxDao().countPendingByExternal(providerId, externalId) > 0
+            if (protected) {
+                if (!song.missingOnServer) tombstoneIds += song.id
+            } else if (!song.missingOnServer) {
+                deletableIds += song.id
+            }
+        }
+        database.songDao().markMissingOnServer(tombstoneIds)
+        if (deletableIds.isNotEmpty()) {
+            database.chapterDao().deleteBySongIds(deletableIds)
+            database.songArtistDao().deleteBySongIds(deletableIds)
+            database.songDao().deleteByIds(deletableIds)
+        }
+    }
+
+    private suspend fun pruneUnlistedMetadata(runId: Long) {
+        database.withTransaction {
+            database.playlistDao().deleteUnseen(providerId, runId)
+            database.playlistEntryDao().deleteOrphanedEntries()
+            database.artistDao().deleteUnseenWithoutLinks(providerId, runId)
+        }
+    }
+
     private suspend fun prune(knownSongCount: Int, seen: WalkSeen, runId: Long): String? {
         if (seen.songIds.isEmpty() && seen.albumIds.isEmpty()) {
             return "server reported no albums or songs"

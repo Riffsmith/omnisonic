@@ -160,6 +160,20 @@ class AudioFocusHelperTest {
     }
 
     @Test
+    fun `user pause clears a stale focus pause so a later gain does not resume`() {
+        action.value = TransientLossAction.PAUSE
+        val listener = grantFocus().listener
+        listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertThat(helper.isPausedByFocus).isTrue()
+
+        helper.onUserPause()
+        listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+
+        assertThat(helper.isPausedByFocus).isFalse()
+        assertThat(callbacks.resumes).isEqualTo(0)
+    }
+
+    @Test
     fun `switch to pause applies to the next transient loss`() {
         val listener = grantFocus().listener
         listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)

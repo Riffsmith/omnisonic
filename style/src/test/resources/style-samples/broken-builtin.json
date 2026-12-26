@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 4,
   "id": "builtin-compact-list",
   "name": "Compact List",
   "app": {
@@ -312,5 +312,6 @@
       }
     },
     "background": null
-  }
+  },
+  "navigation": {}
 }

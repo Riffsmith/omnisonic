@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Notes
+import androidx.compose.material.icons.filled.Forward
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
@@ -12,6 +13,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
@@ -69,6 +71,8 @@ fun NowPlayingButtonSlots(
     overflowActions: List<PlayerAction> = PlayerActionRegistry.SUPPORTED_ACTIONS
         .filter { it != PlayerAction.NONE },
     horizontalArrangement: Arrangement.Horizontal = Arrangement.Center,
+    seekBackSeconds: Int = 10,
+    seekForwardSeconds: Int = 10,
 ) {
     val visible = buttons.filter { it.action != PlayerAction.NONE }
     val overflowed = overflowActions.filter { action ->
@@ -89,6 +93,8 @@ fun NowPlayingButtonSlots(
                 isPlaying = isPlaying,
                 shuffleEnabled = shuffleEnabled,
                 repeatMode = repeatMode,
+                seekBackSeconds = seekBackSeconds,
+                seekForwardSeconds = seekForwardSeconds,
                 onClick = { perform(slot.action) },
             )
         }
@@ -103,7 +109,16 @@ fun NowPlayingButtonSlots(
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 overflowed.forEach { action ->
                     DropdownMenuItem(
-                        text = { Text(actionLabel(action, repeatMode)) },
+                        text = {
+                            Text(
+                                actionLabel(
+                                    action,
+                                    repeatMode,
+                                    seekBackSeconds,
+                                    seekForwardSeconds,
+                                ),
+                            )
+                        },
                         onClick = {
                             menuOpen = false
                             perform(action)
@@ -141,10 +156,12 @@ private fun SlotButton(
     isPlaying: Boolean,
     shuffleEnabled: Boolean,
     repeatMode: RepeatMode,
+    seekBackSeconds: Int,
+    seekForwardSeconds: Int,
     onClick: () -> Unit,
 ) {
-    val label = actionLabel(slot.action, repeatMode)
-    val icon = actionIcon(slot.action, isPlaying, repeatMode)
+    val label = actionLabel(slot.action, repeatMode, seekBackSeconds, seekForwardSeconds)
+    val icon = actionIcon(slot.action, isPlaying, repeatMode, seekBackSeconds, seekForwardSeconds)
     val tint = actionTint(slot.action, shuffleEnabled, repeatMode)
     val buttonModifier = Modifier.size(slot.size)
     when (slot.style) {
@@ -173,7 +190,12 @@ private fun SlotIcon(icon: ImageVector, label: String, tint: Color?) {
 }
 
 @Composable
-private fun actionLabel(action: PlayerAction, repeatMode: RepeatMode): String = when (action) {
+private fun actionLabel(
+    action: PlayerAction,
+    repeatMode: RepeatMode,
+    seekBackSeconds: Int,
+    seekForwardSeconds: Int,
+): String = when (action) {
     PlayerAction.NONE -> ""
     PlayerAction.PLAY_PAUSE -> stringResource(R.string.now_playing_play_pause)
     PlayerAction.PREVIOUS -> stringResource(R.string.now_playing_previous)
@@ -186,8 +208,8 @@ private fun actionLabel(action: PlayerAction, repeatMode: RepeatMode): String = 
     } else {
         stringResource(R.string.now_playing_repeat)
     }
-    PlayerAction.SEEK_BACK_10 -> stringResource(R.string.now_playing_seek_back)
-    PlayerAction.SEEK_FORWARD_10 -> stringResource(R.string.now_playing_seek_forward)
+    PlayerAction.SEEK_BACK_10 -> stringResource(R.string.now_playing_seek_back_seconds, seekBackSeconds)
+    PlayerAction.SEEK_FORWARD_10 -> stringResource(R.string.now_playing_seek_forward_seconds, seekForwardSeconds)
     PlayerAction.OPEN_QUEUE -> stringResource(R.string.now_playing_queue)
     PlayerAction.OPEN_LYRICS -> stringResource(R.string.now_playing_lyrics)
     PlayerAction.STOP -> stringResource(R.string.now_playing_stop_and_clear_queue)
@@ -220,6 +242,8 @@ private fun actionIcon(
     action: PlayerAction,
     isPlaying: Boolean,
     repeatMode: RepeatMode,
+    seekBackSeconds: Int,
+    seekForwardSeconds: Int,
 ): ImageVector = when (action) {
     PlayerAction.PLAY_PAUSE -> if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow
     PlayerAction.PREVIOUS -> Icons.Filled.SkipPrevious
@@ -230,8 +254,8 @@ private fun actionIcon(
     } else {
         Icons.Filled.Repeat
     }
-    PlayerAction.SEEK_BACK_10 -> Icons.Filled.Replay10
-    PlayerAction.SEEK_FORWARD_10 -> Icons.Filled.Forward10
+    PlayerAction.SEEK_BACK_10 -> if (seekBackSeconds == 10) Icons.Filled.Replay10 else Icons.Filled.Replay
+    PlayerAction.SEEK_FORWARD_10 -> if (seekForwardSeconds == 10) Icons.Filled.Forward10 else Icons.Filled.Forward
     PlayerAction.OPEN_QUEUE -> Icons.Filled.QueueMusic
     PlayerAction.OPEN_LYRICS -> Icons.AutoMirrored.Filled.Notes
     PlayerAction.STOP -> Icons.Filled.Stop

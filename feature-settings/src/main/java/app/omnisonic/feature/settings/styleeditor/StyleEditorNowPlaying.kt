@@ -161,6 +161,11 @@ data class StyleEditorNowPlayingState(
     val failure: StyleEditorCommandFailure? = null,
     /** D-118 Q15: the Now playing screen reset is offered only when the stored section differs from the base. */
     val canResetScreen: Boolean = false,
+    /** Expanded surfaces expose the remaining-time label; compact has no such control. */
+    val showRemainingTime: Boolean = false,
+    val canResetShowRemainingTime: Boolean = false,
+    val seekBackSeconds: Int = 10,
+    val seekForwardSeconds: Int = 10,
 )
 
 @get:StringRes

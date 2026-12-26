@@ -51,6 +51,10 @@
     <string name="detail_body_empty">No tracks here yet.</string>
     <string name="detail_artist_top_tracks">Top tracks</string>
     <string name="detail_artist_albums">Albums</string>
+    <string name="detail_artist_section_show">Show</string>
+    <string name="detail_artist_section_hide">Hide</string>
+    <string name="detail_artist_show_a11y">Show %1$s</string>
+    <string name="detail_artist_hide_a11y">Hide %1$s</string>
 
     <string name="detail_download_keep_offline">Keep offline</string>
     <string name="detail_download_export">Export to Downloads</string>
@@ -96,14 +100,17 @@
     <string name="now_playing_open_library">Open library</string>
     <string name="now_playing_seek">Seek</string>
     <string name="now_playing_more_actions">More actions</string>
-    <string name="now_playing_seek_back">Seek back 10 seconds</string>
-    <string name="now_playing_seek_forward">Seek forward 10 seconds</string>
+    <string name="now_playing_seek_back_seconds">Seek back %1$d seconds</string>
+    <string name="now_playing_seek_forward_seconds">Seek forward %1$d seconds</string>
     <string name="now_playing_stop_and_clear_queue">Stop and clear queue</string>
     <string name="now_playing_stop_confirmation_title">Stop playback?</string>
     <string name="now_playing_stop_confirmation_body">Playback stops and the queue is cleared.</string>
     <string name="now_playing_cancel">Cancel</string>
 
     <string name="mini_player_expand">Expand player</string>
+    <string name="mini_player_thumbnail_toggle">Play or pause from thumbnail</string>
+    <string name="mini_player_thumbnail_play">Play</string>
+    <string name="mini_player_thumbnail_pause">Pause</string>
 
     <string name="queue_title">Queue</string>
     <string name="queue_playing_of">Playing %1$d of %2$d</string>

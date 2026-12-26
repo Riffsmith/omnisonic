@@ -694,8 +694,11 @@ class DownloadTransferEngine(
             is DownloadExportOutcome.Published ->
                 DownloadTransferResult.Exported(outcome.documentUri, outcome.sizeBytes)
             DownloadExportOutcome.Retry -> settleRetry(lease, DownloadTransferFailure.EXPORT_FAILED)
+            // A refused public resolver (no visible document was created) is a
+            // counted retry: the row backs off, retries and finally surfaces a
+            // retryable FAILED row instead of waiting in PENDING forever.
             DownloadExportOutcome.Unavailable ->
-                settleBlock(lease, DownloadTransferBlock.STORAGE_UNAVAILABLE)
+                settleRetry(lease, DownloadTransferFailure.EXPORT_FAILED)
             DownloadExportOutcome.RowSettledElsewhere,
             DownloadExportOutcome.LeaseLost,
             -> settleLeaseLost(lease)

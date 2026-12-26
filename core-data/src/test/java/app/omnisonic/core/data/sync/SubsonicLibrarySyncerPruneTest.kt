@@ -564,4 +564,91 @@ class SubsonicLibrarySyncerPruneTest : DatabaseTestBase() {
 
         assertThat(playlistDao.selectByProvider(1)).isEmpty()
     }
+
+    @Test
+    fun `diff sync removes an album the server no longer lists`() = runDbTest {
+        newProvider(id = 1)
+        val provider = MutableSyncProvider().apply {
+            albums += ProviderAlbum(externalId = "alb-keep", title = "Keep")
+            albums += ProviderAlbum(externalId = "alb-gone", title = "Gone")
+            songsByAlbum["alb-keep"] = listOf(ProviderSong(externalId = "song-keep", title = "Keep"))
+            songsByAlbum["alb-gone"] = listOf(ProviderSong(externalId = "song-gone", title = "Gone"))
+        }
+        syncer(provider).runFullSync()
+
+        provider.albums.removeAll { it.externalId == "alb-gone" }
+        provider.songsByAlbum.remove("alb-gone")
+        val outcome = syncer(provider).runDiffSync()
+
+        assertThat(outcome.message).isEqualTo("ok")
+        assertThat(albumDao.selectByProviderAndExternal(1, "alb-gone")).isNull()
+        assertThat(songDao.selectByProviderAndExternal(1, "song-gone")).isNull()
+        assertThat(albumDao.selectByProviderAndExternal(1, "alb-keep")).isNotNull()
+        assertThat(songDao.selectByProviderAndExternal(1, "song-keep")).isNotNull()
+    }
+
+    @Test
+    fun `diff sync tombstones a protected song of a vanished album`() = runDbTest {
+        newProvider(id = 1)
+        val provider = MutableSyncProvider().apply {
+            albums += ProviderAlbum(externalId = "alb-keep", title = "Keep")
+            albums += ProviderAlbum(externalId = "alb-gone", title = "Gone")
+            songsByAlbum["alb-keep"] = listOf(ProviderSong(externalId = "song-keep", title = "Keep"))
+            songsByAlbum["alb-gone"] = listOf(ProviderSong(externalId = "song-gone", title = "Gone"))
+        }
+        syncer(provider).runFullSync()
+        val playedId = songDao.selectByProviderAndExternal(1, "song-gone")!!.id
+        songDao.addPlayCount(playedId, 2, 1_000)
+
+        provider.albums.removeAll { it.externalId == "alb-gone" }
+        provider.songsByAlbum.remove("alb-gone")
+        syncer(provider).runDiffSync()
+
+        val gone = songDao.selectByProviderAndExternal(1, "song-gone")!!
+        assertThat(gone.missingOnServer).isTrue()
+        assertThat(gone.playCount).isEqualTo(2)
+        assertThat(albumDao.selectByProviderAndExternal(1, "alb-gone")).isNotNull()
+    }
+
+    @Test
+    fun `diff sync refetches an album whose listed song count changed`() = runDbTest {
+        newProvider(id = 1)
+        val provider = MutableSyncProvider().apply {
+            albums += ProviderAlbum(externalId = "alb-1", title = "Album", songCount = 2)
+            songsByAlbum["alb-1"] = listOf(
+                ProviderSong(externalId = "song-1", title = "One"),
+                ProviderSong(externalId = "song-2", title = "Two"),
+            )
+        }
+        syncer(provider).runFullSync()
+
+        provider.albums[0] = provider.albums[0].copy(songCount = 1)
+        provider.songsByAlbum["alb-1"] = listOf(ProviderSong(externalId = "song-1", title = "One"))
+        syncer(provider).runDiffSync()
+
+        assertThat(songDao.selectByProviderAndExternal(1, "song-2")).isNull()
+        assertThat(songDao.selectByProviderAndExternal(1, "song-1")).isNotNull()
+        assertThat(albumDao.selectByProviderAndExternal(1, "alb-1")!!.songCount).isEqualTo(1)
+    }
+
+    @Test
+    fun `diff sync skips deletion reconciliation when the listing looks partial`() = runDbTest {
+        newProvider(id = 1)
+        val provider = MutableSyncProvider().apply {
+            albums += ProviderAlbum(externalId = "alb-1", title = "One")
+            albums += ProviderAlbum(externalId = "alb-2", title = "Two")
+            albums += ProviderAlbum(externalId = "alb-3", title = "Three")
+            (1..3).forEach { index ->
+                songsByAlbum["alb-$index"] = listOf(ProviderSong(externalId = "song-$index", title = "Song $index"))
+            }
+        }
+        syncer(provider).runFullSync()
+
+        provider.albums.retainAll { it.externalId == "alb-1" }
+        provider.songsByAlbum.keys.retainAll { it == "alb-1" }
+        syncer(provider).runDiffSync()
+
+        assertThat(albumDao.selectByProvider(1)).hasSize(3)
+        assertThat(songDao.selectByProvider(1)).hasSize(3)
+    }
 }

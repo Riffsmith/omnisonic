@@ -129,6 +129,36 @@ class LibrarySyncLauncherTest : DatabaseTestBase() {
     }
 
     @Test
+    fun `app-open sync picks full for an incomplete library and diff for an initialized one`() {
+        assertThat(librarySyncKindForAppOpen(null, hasLibrarySync = true))
+            .isEqualTo(LibrarySyncKind.FULL)
+        assertThat(
+            librarySyncKindForAppOpen(
+                SyncStatusEntity(providerId = 1, lastSyncResult = SubsonicLibrarySyncer.RESULT_FAILED),
+                hasLibrarySync = true,
+            ),
+        ).isEqualTo(LibrarySyncKind.FULL)
+        assertThat(
+            librarySyncKindForAppOpen(
+                SyncStatusEntity(providerId = 1, lastDiffSyncAt = 5_000),
+                hasLibrarySync = true,
+            ),
+        ).isEqualTo(LibrarySyncKind.FULL)
+        assertThat(
+            librarySyncKindForAppOpen(
+                SyncStatusEntity(providerId = 1, lastFullSyncAt = 5_000),
+                hasLibrarySync = true,
+            ),
+        ).isEqualTo(LibrarySyncKind.DIFF)
+        assertThat(
+            librarySyncKindForAppOpen(
+                SyncStatusEntity(providerId = 1, lastFullSyncAt = 5_000),
+                hasLibrarySync = false,
+            ),
+        ).isNull()
+    }
+
+    @Test
     fun `providers report recorded outcomes and library-sync support`() = runDbTest {
         val remoteId = seedProvider(api = "subsonic", name = "Home", displayOrder = 0)
         val localId = seedProvider(api = "local", name = "On device", displayOrder = 1)

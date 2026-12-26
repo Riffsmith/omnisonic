@@ -3,7 +3,6 @@ package app.omnisonic.feature.settings.shell
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
-import app.omnisonic.style.NavigationLayout
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -69,9 +68,7 @@ class ShellPreferencesStoreTest {
 
         val prefs = store.preferences.first()
 
-        assertThat(prefs.visibleTabs).isEqualTo(MainTab.DEFAULT)
-        assertThat(prefs.portraitNavOverride).isNull()
-        assertThat(prefs.landscapeNavOverride).isNull()
+        assertThat(prefs.hideSettingsWarningSuppressed).isFalse()
         assertThat(prefs.onboardingSteps)
             .isEqualTo(ShellPreferencesStore.DEFAULT_ONBOARDING_STEPS)
         assertThat(prefs.onboardingComplete).isFalse()
@@ -89,33 +86,12 @@ class ShellPreferencesStoreTest {
     }
 
     @Test
-    fun `visible tabs persist and empty writes fall back to defaults`() = runTest {
+    fun `hide settings warning suppression persists`() = runTest {
         val store = newStore()
 
-        store.setVisibleTabs(listOf(MainTab.SEARCH, MainTab.HOME))
-        assertThat(store.preferences.first().visibleTabs)
-            .containsExactly(MainTab.SEARCH, MainTab.HOME).inOrder()
+        store.setHideSettingsWarningSuppressed(true)
 
-        store.setVisibleTabs(emptyList())
-        assertThat(store.preferences.first().visibleTabs).isEqualTo(MainTab.DEFAULT)
-    }
-
-    @Test
-    fun `nav overrides set and clear per orientation`() = runTest {
-        val store = newStore()
-
-        store.setNavOverride(false, NavigationLayout.RAIL)
-        store.setNavOverride(true, NavigationLayout.BOTTOM_BAR)
-        store.preferences.first().let { prefs ->
-            assertThat(prefs.portraitNavOverride).isEqualTo(NavigationLayout.RAIL)
-            assertThat(prefs.landscapeNavOverride).isEqualTo(NavigationLayout.BOTTOM_BAR)
-        }
-
-        store.setNavOverride(false, null)
-        store.preferences.first().let { prefs ->
-            assertThat(prefs.portraitNavOverride).isNull()
-            assertThat(prefs.landscapeNavOverride).isEqualTo(NavigationLayout.BOTTOM_BAR)
-        }
+        assertThat(store.preferences.first().hideSettingsWarningSuppressed).isTrue()
     }
 
     @Test
@@ -159,7 +135,7 @@ class ShellPreferencesStoreTest {
         val first = ShellPreferencesStore(
             PreferenceDataStoreFactory.create(scope = scope!!, produceFile = { file }),
         )
-        first.setNavOverride(true, NavigationLayout.RAIL)
+        first.setHideSettingsWarningSuppressed(true)
         first.completeOnboardingStep(OnboardingSteps.PROVIDER_SETUP)
         first.completeOnboardingStep(OnboardingSteps.LIBRARY_SYNC)
         scope?.cancel()
@@ -169,7 +145,7 @@ class ShellPreferencesStoreTest {
             PreferenceDataStoreFactory.create(scope = newScope(), produceFile = { file }),
         )
         val prefs = second.preferences.first()
-        assertThat(prefs.landscapeNavOverride).isEqualTo(NavigationLayout.RAIL)
+        assertThat(prefs.hideSettingsWarningSuppressed).isTrue()
         assertThat(prefs.onboardingComplete).isTrue()
     }
 }

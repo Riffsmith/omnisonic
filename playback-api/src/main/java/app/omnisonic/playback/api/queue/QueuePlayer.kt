@@ -12,11 +12,18 @@ import kotlinx.coroutines.flow.StateFlow
 interface QueuePlayer {
     val state: StateFlow<QueueState>
 
+    /**
+     * Replaces the queue and starts [startEntriesIndex]. With [startShuffled]
+     * the queue starts shuffled at the head of a fresh unanchored shuffle
+     * order; [startEntriesIndex] is ignored so the first track is not pinned
+     * to the first list row.
+     */
     fun setQueue(
         entries: List<PlaybackQueueEntry>,
         startEntriesIndex: Int = 0,
         sourceType: String? = null,
         sourceData: String? = null,
+        startShuffled: Boolean = false,
     )
     fun append(entries: List<PlaybackQueueEntry>, sourceType: String? = null, sourceData: String? = null)
     fun prependNext(entry: PlaybackQueueEntry)
@@ -47,6 +54,15 @@ interface QueuePlayer {
      * but the pointer still addresses the slot to replay.
      */
     fun replayCurrent()
+
+    /**
+     * Tells the queue machine whether transport is paused. While paused, a
+     * pending stream start must not begin playback and engine error/finish
+     * advances must not start audio. Pausing cancels a pending start and
+     * returns true when no stream for the current slot reached the engine, so
+     * the controller must replay on resume instead of fading in.
+     */
+    fun setTransportPaused(paused: Boolean): Boolean = false
 
     /**
      * D-61: re-requests the current entry's stream at its current position

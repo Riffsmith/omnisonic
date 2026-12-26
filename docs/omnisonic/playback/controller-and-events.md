@@ -35,8 +35,15 @@ Confidence:
   stopping, and queue end cancel it.
 - [VERIFIED] Resume-after-idle semantics: when the engine holds no current item
   (restored queue, natural queue end, explicit stop), `resume()` replays the
-  queue's current slot through `QueuePlayer.replayCurrent()` instead of
-  `fadeResume()`, so the pinned slot and its pending resume position are used.
+  queue's current slot through `QueuePlayer.replayCurrent()`, so the pinned slot
+  and its pending resume position are used. A live resume (engine still holds the
+  stream) calls `OmniPlayer.resume()` and seeds `PlayerCoreState.positionMs`
+  from the engine through the injectable position reader, never from
+  `QueueState.positionMs` (the coarse persistence resume point).
+- [VERIFIED] Pause/resume apply no sink fade: user pause calls `OmniPlayer.pause()`
+  directly; the former short sink fade was removed because the fade-out is applied
+  to frames written ahead of the playback head and resurfaced as an audible dip on
+  resume.
 - [VERIFIED] Queue-position persistence (schema v1): `QueuePlayerImpl`
   publishes `QueueState.positionMs` (pending restore position, or the live
   position once past `minResumePositionMs` = 10 s and strictly inside the

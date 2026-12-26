@@ -5,26 +5,26 @@ import androidx.lifecycle.viewModelScope
 import app.omnisonic.core.data.db.OmnisonicDatabase
 import app.omnisonic.core.model.log.LogSink
 import app.omnisonic.core.model.log.OmnisonicLogger
-import app.omnisonic.log.AppEventLog
 import app.omnisonic.feature.settings.shell.MainTab
 import app.omnisonic.feature.settings.shell.OnboardingGate
 import app.omnisonic.feature.settings.shell.ShellPreferencesStore
-import app.omnisonic.style.NavigationLayout
+import app.omnisonic.feature.settings.shell.toMainTab
+import app.omnisonic.log.AppEventLog
+import app.omnisonic.style.DefaultStyleTokenSource
+import app.omnisonic.style.ObservableStyleTokenSource
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import javax.inject.Inject
-import dagger.hilt.android.lifecycle.HiltViewModel
 
 data class ShellUiState(
     val tabs: List<MainTab>,
     val startRoute: String,
     val onboardingComplete: Boolean,
     val hasProvider: Boolean,
-    val portraitNavOverride: NavigationLayout?,
-    val landscapeNavOverride: NavigationLayout?,
     /**
      * D-123 Q23: the one-time, non-blocking editor offer is shown only once
      * onboarding completed and until it has been presented. It defaults to false
@@ -40,6 +40,7 @@ class ShellViewModel @Inject constructor(
     private val appEventLog: AppEventLog = AppEventLog(
         OmnisonicLogger(LogSink { _, _, _, _ -> }),
     ),
+    private val tokenSource: ObservableStyleTokenSource = DefaultStyleTokenSource,
 ) : ViewModel() {
 
     fun logNavigation(route: String) = appEventLog.navigation(route)
@@ -51,14 +52,13 @@ class ShellViewModel @Inject constructor(
     val state: StateFlow<ShellUiState?> = combine(
         shellPreferences.preferences,
         providerCount,
-    ) { prefs, count ->
+        tokenSource.tokenFlow,
+    ) { prefs, count, tokens ->
         ShellUiState(
-            tabs = prefs.visibleTabs,
+            tabs = tokens.navigation.visibleTabs.map { it.toMainTab() },
             startRoute = OnboardingGate.startRoute(prefs),
             onboardingComplete = prefs.onboardingComplete,
             hasProvider = count > 0,
-            portraitNavOverride = prefs.portraitNavOverride,
-            landscapeNavOverride = prefs.landscapeNavOverride,
             styleOfferVisible = prefs.onboardingComplete && !prefs.styleOfferSeen,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)

@@ -107,6 +107,13 @@ class AudioFocusHelper(
         }
     }
 
+    override fun onUserPause() {
+        if (released) return
+        // A user pause ends any focus-caused pause; a later focus gain must
+        // not resume playback the user stopped.
+        pausedByFocus = false
+    }
+
     override fun release() {
         if (released) return
         released = true

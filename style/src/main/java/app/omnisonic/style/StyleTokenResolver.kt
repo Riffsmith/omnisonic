@@ -60,6 +60,7 @@ object StyleTokenResolver {
         // paints must be the same roles carried by `StyleTokens.colors`
         // (TODO 8d T8D-01), so the scheme is computed once and read twice.
         val colors = ColorSchemeDerivation.resolve(app, environment)
+        val navigation = resolveNavigationTokens(document.navigation)
 
         return StyleTokens(
             colors = colors,
@@ -68,10 +69,17 @@ object StyleTokenResolver {
             shapes = base.shapes.copy(cornerScale = app.cornerScale.toToken()),
             layout = base.layout.copy(
                 miniPlayerProgressHeight = document.nowPlaying.compact.progress.heightDp.dp,
+                nowPlayingBarHeight = compactBarHeightFor(document.nowPlaying.compact.geometry.size),
+                portraitNavigation = navigation.portraitType,
+                landscapeNavigation = navigation.landscapeType,
             ),
             library = resolveLibraryLayout(pages),
             imagery = base.imagery,
-            surfaces = base.surfaces,
+            surfaces = base.surfaces.copy(
+                navBar = base.surfaces.navBar.copy(
+                    alpha = (1f - document.navigation.transparency).coerceIn(0f, 1f),
+                ),
+            ),
             effects = base.effects.copy(
                 backdropStack = document.nowPlaying.background?.toStack() ?: base.effects.backdropStack,
                 backdropOverlayAlpha = effects.overlayAlpha,
@@ -92,7 +100,10 @@ object StyleTokenResolver {
                     activeColor = colors.progressActive,
                     labelStyle = typography.caption,
                 ),
+                colorResolver = { choice -> resolveStyleColorChoice(choice, colors) },
+                thumbnailSize = base.imagery.listThumbSize,
             ),
+            navigation = navigation,
         )
     }
 }

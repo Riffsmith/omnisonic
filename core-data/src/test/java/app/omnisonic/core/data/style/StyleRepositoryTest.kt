@@ -3,10 +3,20 @@ package app.omnisonic.core.data.style
 import app.omnisonic.core.model.log.LogLevel
 import app.omnisonic.core.model.log.LogSink
 import app.omnisonic.core.model.log.OmnisonicLogger
+import app.omnisonic.core.model.style.HeaderThumbnailStyle
+import app.omnisonic.core.model.style.OrientationPair
+import app.omnisonic.core.model.style.RowInfoField
+import app.omnisonic.core.model.style.StyleCollapsedDefaults
 import app.omnisonic.core.model.style.StyleDocument
+import app.omnisonic.core.model.style.StyleHeaderThumbnails
+import app.omnisonic.core.model.style.StyleLibraryChrome
+import app.omnisonic.core.model.style.StyleListLayout
+import app.omnisonic.core.model.style.StylePages
+import app.omnisonic.core.model.style.StyleRowMetadata
 import app.omnisonic.core.model.style.StyleMigration
 import app.omnisonic.core.model.style.StyleMigrationOutcome
 import app.omnisonic.core.model.style.StyleMigrator
+import app.omnisonic.core.model.style.StyleTopBar
 import app.omnisonic.core.model.style.StyleWriteResult
 import app.omnisonic.core.model.style.StyleWriter
 import com.google.common.truth.Truth.assertThat
@@ -91,7 +101,7 @@ class StyleRepositoryTest {
         repository.write(StyleDocument(id = "alpha", name = "Alpha"))
 
         val text = File(stylesDir(), "alpha.json").readText()
-        assertThat(text).startsWith("{\n  \"schemaVersion\": 1,\n  \"id\": \"alpha\",")
+        assertThat(text).startsWith("{\n  \"schemaVersion\": 4,\n  \"id\": \"alpha\",")
         assertThat(text).endsWith("}\n")
         assertThat(text).isEqualTo(
             (StyleWriter.write(StyleDocument(id = "alpha", name = "Alpha")) as StyleWriteResult.Written).text,
@@ -169,6 +179,26 @@ class StyleRepositoryTest {
         assertThat(repository.list().map { it.id }).containsExactly("alpha")
         assertThat(warnings).hasSize(1)
         assertThat(warnings.single()).contains("broken.json")
+    }
+
+    @Test
+    fun `a stored custom compact top bar is dropped so the style stays usable`() {
+        val legacy = styleText("alpha", "Alpha").replace(
+            "\"nowPlaying\": {}",
+            "\"nowPlaying\": {\"compact\":{\"topBar\":{\"text\":{\"title\":{\"template\":\"%album%\"}}}}}",
+        )
+        storedFile("alpha", legacy)
+        val repository = repository()
+
+        val read = loaded(repository.read("alpha"))
+        assertThat(read.document.nowPlaying.compact.topBar).isEqualTo(StyleTopBar())
+        assertThat(repository.list()).containsExactly(
+            StyleSummary("alpha", "Alpha", StyleOrigin.USER),
+        )
+        val listed = repository.listing().single()
+        assertThat(listed).isInstanceOf(StyleListEntry.Valid::class.java)
+        assertThat(listed.id).isEqualTo("alpha")
+        assertThat(warnings).isEmpty()
     }
 
     @Test
@@ -300,20 +330,55 @@ class StyleRepositoryTest {
     }
 
     @Test
-    fun `migrated text is decoded after the chain runs`() {
+    fun `migrated text is decoded after the production chain runs`() {
         storedFile("alpha", styleText("alpha", "Alpha"))
-        val migrator = StyleMigrator(
-            migrations = listOf(
-                StyleMigration(1, 2) { tree -> StyleMigrationOutcome.Migrated(tree) },
+
+        val read = loaded(repository().read("alpha"))
+
+        assertThat(read.document.schemaVersion).isEqualTo(4)
+        assertThat(read.document.pages).isEqualTo(StylePages())
+        assertThat(read.warnings).isEmpty()
+    }
+
+    @Test
+    fun `a stored v4 document decodes its new library fields`() {
+        val document = StyleDocument(
+            id = "v4",
+            name = "V4",
+            pages = StylePages(
+                albumTracks = StyleListLayout(
+                    columns = OrientationPair(portrait = 2, landscape = 4),
+                    spacingDp = OrientationPair(portrait = 12f, landscape = 18f),
+                ),
+                artistAlbums = StyleListLayout(
+                    columns = OrientationPair(portrait = 1, landscape = 3),
+                    spacingDp = OrientationPair(portrait = 6f, landscape = 10f),
+                ),
+                artistSongs = StyleListLayout(
+                    columns = OrientationPair(portrait = 4, landscape = 6),
+                    spacingDp = OrientationPair(portrait = 14f, landscape = 20f),
+                ),
+                genreSongs = StyleListLayout(
+                    columns = OrientationPair(portrait = 5, landscape = 7),
+                    spacingDp = OrientationPair(portrait = 16f, landscape = 22f),
+                ),
+                playlistTracks = StyleListLayout(
+                    columns = OrientationPair(portrait = 3, landscape = 8),
+                    spacingDp = OrientationPair(portrait = 18f, landscape = 24f),
+                ),
+                headerThumbnails = StyleHeaderThumbnails(album = HeaderThumbnailStyle.CIRCLE),
+                collapsed = StyleCollapsedDefaults(artistAlbums = true, artistSongs = true),
+                chrome = StyleLibraryChrome(showItemCount = false),
+                metadata = StyleRowMetadata(songInfo = listOf(RowInfoField.CODEC, RowInfoField.YEAR)),
             ),
-            targetVersion = 2,
         )
+        val written = StyleWriter.write(document) as StyleWriteResult.Written
+        storedFile("v4", written.text)
 
-        val read = repository(migrator = migrator).read("alpha")
+        val read = loaded(repository().read("v4"))
 
-        assertThat(read).isInstanceOf(StyleReadResult.Rejected::class.java)
-        assertThat((read as StyleReadResult.Rejected).firstMessage)
-            .contains("unsupported schema version 2")
+        assertThat(read.document).isEqualTo(document)
+        assertThat(read.warnings).isEmpty()
     }
 
     @Test

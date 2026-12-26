@@ -8,7 +8,7 @@ class StyleNormalizationTest {
     private val looseStyle = """
         {
           "name": "Loose style",
-          "schemaVersion": 1,
+          "schemaVersion": 4,
           "id": "style-loose",
           "nowPlaying": {
             "compact": {
@@ -24,13 +24,14 @@ class StyleNormalizationTest {
             }
           },
           "home": {"sections": [{"visible": false, "section": "FAVORITES"}]},
+          "navigation": {},
           "app": {"effects": {"overlayAlpha": 0.25}, "darkMode": "DARK", "seedColor": "#010203"}
         }
     """.trimIndent()
 
     private val reorderedStyle = """
         {
-          "schemaVersion": 1,
+          "schemaVersion": 4,
           "id": "style-loose",
           "name": "Loose style",
           "app": {
@@ -53,6 +54,7 @@ class StyleNormalizationTest {
                                     "progress": {"appearance": "HAIRLINE", "showRemainingTime": false, "heightDp": 1.5}
             }
           },
+          "navigation": {},
           "trailingMystery": {}
         }
     """.trimIndent()
@@ -112,9 +114,9 @@ class StyleNormalizationTest {
             .startsWith("\$: malformed JSON")
 
         val future = rejected(
-            """{"schemaVersion":2,"id":"id","name":"name","app":{},"home":{},"pages":{},"nowPlaying":{}}""",
+            """{"schemaVersion":5,"id":"id","name":"name","app":{},"home":{},"pages":{},"nowPlaying":{},"navigation":{}}""",
         )
         assertThat(future.firstMessage)
-            .isEqualTo("schemaVersion: unsupported schema version 2; this build reads version 1")
+            .isEqualTo("schemaVersion: unsupported schema version 5; this build reads version 4")
     }
 }

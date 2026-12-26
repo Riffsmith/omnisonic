@@ -10,6 +10,9 @@ import app.omnisonic.core.model.style.HomeSectionEntry
 import app.omnisonic.core.model.style.OrientationPair
 import app.omnisonic.core.model.style.PlayerAction
 import app.omnisonic.core.model.style.StyleApp
+import app.omnisonic.core.model.style.StyleColorChoice
+import app.omnisonic.core.model.style.StyleColorRole
+import app.omnisonic.core.model.style.StyleCompactGeometry
 import app.omnisonic.core.model.style.StyleCompactPlayer
 import app.omnisonic.core.model.style.StyleControlButton
 import app.omnisonic.core.model.style.StyleDecodeResult
@@ -18,12 +21,16 @@ import app.omnisonic.core.model.style.StyleDocument
 import app.omnisonic.core.model.style.StyleExpandedPlayer
 import app.omnisonic.core.model.style.StyleFontFamilies
 import app.omnisonic.core.model.style.StyleHome
+import app.omnisonic.core.model.style.StyleInsets
 import app.omnisonic.core.model.style.StyleIssue
 import app.omnisonic.core.model.style.StyleListLayout
+import app.omnisonic.core.model.style.StyleNavigation
 import app.omnisonic.core.model.style.StyleNowPlaying
 import app.omnisonic.core.model.style.StylePages
+import app.omnisonic.core.model.style.StyleSeek
 import app.omnisonic.core.model.style.StyleTextBlock
 import app.omnisonic.core.model.style.StyleTextBlocks
+import app.omnisonic.core.model.style.StyleThumbnail
 import app.omnisonic.core.model.style.StyleWriteResult
 import app.omnisonic.core.model.style.StyleWriter
 import com.squareup.moshi.JsonAdapter
@@ -45,13 +52,14 @@ sealed interface StyleConversionResult {
 }
 
 /**
- * One-way import-time conversion of a third-party style export into schema v1
- * (`docs/omnisonic/style/style-converter.md`, D-63/D-64).
+ * One-way import-time conversion of a third-party style export into the current
+ * schema version (`docs/omnisonic/style/style-converter.md`, D-63/D-64).
  *
  * Only values whose meaning is evidenced are carried over. Everything else is
  * reported as a warning and dropped; a malformed container or a document with
  * no style sections is rejected. The finished document is written and decoded
- * again before it is returned, so a successful conversion is always valid v1.
+ * again before it is returned, so a successful conversion is always valid for
+ * this build.
  */
 object StyleConverter {
 
@@ -113,6 +121,7 @@ object StyleConverter {
             home = ui.home,
             pages = pages,
             nowPlaying = ui.nowPlaying,
+            navigation = StyleNavigation(),
         )
         val written = when (val result = StyleWriter.write(document)) {
             is StyleWriteResult.Written -> result.text
@@ -592,6 +601,11 @@ object StyleConverter {
         val config = asObject(value, path, issues) ?: return StyleCompactPlayer()
         var text = StyleTextBlocks()
         var buttons = StyleCompactPlayer.DEFAULT_BUTTONS
+        var geometry = StyleCompactGeometry()
+        var thumbnail = StyleThumbnail()
+        var seek = StyleSeek()
+        var progress = StyleCompactPlayer().progress
+        var buttonColor: StyleColorChoice? = null
         config.forEach { (key, node) ->
             val childPath = child(path, key)
             when (key) {
@@ -604,10 +618,123 @@ object StyleConverter {
                 )
 
                 "buttons" -> buttons = convertCompactButtons(node, childPath, issues)
+                "playerMargins" -> geometry = geometry.copy(
+                    margins = convertCompactMargins(node, childPath, issues),
+                )
+
+                "playerCornerRadius" -> convertRangeFloat(node, childPath, 0f..48f, issues)?.let {
+                    geometry = geometry.copy(cornerRadiusDp = it)
+                }
+
+                "leftHanded" -> convertBoolean(node, childPath, issues)?.let {
+                    geometry = geometry.copy(leftHanded = it)
+                }
+
+                "thumbnailRoundedCorners" -> convertRangeFloat(node, childPath, 0f..50f, issues)?.let {
+                    thumbnail = thumbnail.copy(cornerPercent = it)
+                }
+
+                "thumbnailClickPlayPause" -> convertBoolean(node, childPath, issues)?.let {
+                    thumbnail = thumbnail.copy(clickTogglesPlayPause = it)
+                }
+
+                "thumbnailPauseButton" -> convertBoolean(node, childPath, issues)?.let {
+                    thumbnail = thumbnail.copy(showPauseButton = it)
+                }
+
+                "progressInvertColors" -> convertBoolean(node, childPath, issues)?.let {
+                    progress = progress.copy(invertColors = it)
+                }
+
+                "progressColor" -> convertColorChoice(node, childPath, issues)?.let {
+                    progress = progress.copy(color = it)
+                }
+
+                "buttonsColor" -> convertColorChoice(node, childPath, issues)?.let { buttonColor = it }
+                "backSkipAmount" -> convertRangeInt(node, childPath, 5..60, issues)?.let {
+                    seek = seek.copy(backSeconds = it)
+                }
+
+                "forwardSkipAmount" -> convertRangeInt(node, childPath, 5..60, issues)?.let {
+                    seek = seek.copy(forwardSeconds = it)
+                }
+
                 else -> issues.warn(childPath, compactDetail(key))
             }
         }
-        return StyleCompactPlayer(text = text, buttons = buttons)
+        return StyleCompactPlayer(
+            text = text,
+            buttons = buttons,
+            progress = progress,
+            geometry = geometry,
+            thumbnail = thumbnail,
+            seek = seek,
+            buttonColor = buttonColor,
+        )
+    }
+
+    private fun convertCompactMargins(
+        value: Any?,
+        path: String,
+        issues: ConversionIssues,
+    ): StyleInsets {
+        val node = asObject(value, path, issues) ?: return StyleInsets()
+        var horizontal = 0f
+        var top = 0f
+        var bottom = 0f
+        node.forEach { (key, item) ->
+            val childPath = child(path, key)
+            when (key) {
+                "horizontal" -> convertRangeFloat(item, childPath, 0f..64f, issues)?.let { horizontal = it }
+                "top" -> convertRangeFloat(item, childPath, 0f..64f, issues)?.let { top = it }
+                "bottom" -> convertRangeFloat(item, childPath, 0f..64f, issues)?.let { bottom = it }
+                else -> issues.warn(childPath, "margin field is not carried over")
+            }
+        }
+        return StyleInsets(top = top, start = horizontal, end = horizontal, bottom = bottom)
+    }
+
+    private fun convertRangeFloat(
+        value: Any?,
+        path: String,
+        range: ClosedFloatingPointRange<Float>,
+        issues: ConversionIssues,
+    ): Float? {
+        val number = floatValue(value, path, issues) ?: return null
+        if (number !in range) {
+            issues.warn(path, "value $number is out of range; kept the default")
+            return null
+        }
+        return number
+    }
+
+    private fun convertRangeInt(
+        value: Any?,
+        path: String,
+        range: IntRange,
+        issues: ConversionIssues,
+    ): Int? {
+        val number = intValue(value, path, issues) ?: return null
+        if (number !in range) {
+            issues.warn(path, "value $number is out of range; kept the default")
+            return null
+        }
+        return number
+    }
+
+    private fun convertBoolean(value: Any?, path: String, issues: ConversionIssues): Boolean? {
+        if (value is Boolean) return value
+        issues.warn(path, "expected boolean, got ${typeName(value)}; kept the default")
+        return null
+    }
+
+    private fun convertColorChoice(value: Any?, path: String, issues: ConversionIssues): StyleColorChoice? {
+        val text = value as? String
+        if (text != null && PORTABLE_COLOR_HEX.matches(text)) {
+            return StyleColorChoice(role = StyleColorRole.CUSTOM, customHex = text)
+        }
+        issues.warn(path, "colour value is not a portable hex colour; kept the default")
+        return null
     }
 
     private fun convertTextBlock(
@@ -792,10 +919,15 @@ object StyleConverter {
 
     private fun compactDetail(key: String): String = when {
         key == "progressStyle" -> "progress style ordinal has no evidenced meaning; not carried over"
+        key == "progressNoBuffer" -> "progress buffer setting is not carried over"
+        key == "size" -> "compact size ordinal has no evidenced meaning; not carried over"
+        key == "coverArtRotation" -> "artwork rotation ordinal has no evidenced meaning; not carried over"
+        key == "thumbnailStyle" -> "thumbnail shape ordinal has no evidenced meaning; not carried over"
+        key == "thumbnailPreferAnimated" -> "animated artwork preference is not carried over"
+        key == "adaptivePrimaryColor" -> "artwork adaptive colour is not carried over"
+        key == "swipeToSkip" -> "swipe-to-skip is not carried over"
+        key.startsWith("floating") -> "floating mini-player is not carried over"
         key.startsWith("background") -> "background preset ordinal is not carried over"
-        key == "playerCornerRadius" || key == "playerMargins" -> "player geometry is not carried over"
-        key.startsWith("thumbnail") -> "thumbnail configuration is not carried over"
-        key == "buttonsColor" || key == "progressColor" -> "colour choice is not carried over"
         else -> "not carried over"
     }
 
@@ -883,6 +1015,7 @@ object StyleConverter {
     )
 
     private val CONTROL_BUTTON = Regex("controlButton([1-7])")
+    private val PORTABLE_COLOR_HEX = Regex("^#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
     private val SUPPORTED_PLACEHOLDERS = setOf("%title%", "%artist%", "%album%")
     private val WINDOWS_ABSOLUTE = Regex("^[A-Za-z]:[\\\\/]")
     private val UNC_PREFIX = Regex("^\\\\\\\\")

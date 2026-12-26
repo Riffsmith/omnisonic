@@ -3,6 +3,7 @@
     <string name="home_empty_body">Your library lives here once a provider is connected.</string>
     <string name="home_empty_action">Set up a provider</string>
     <string name="a11y_go_to_tab">Go to %1$s</string>
+    <string name="open_settings">Open Settings</string>
     <string name="placeholder_screen_body">This screen lands in a later phase.</string>
     <string name="style_offer_title">Make it your style</string>
     <string name="style_offer_body">Choose a style to make Omnisonic look and feel like yours. You can open the Style editor any time in Settings.</string>

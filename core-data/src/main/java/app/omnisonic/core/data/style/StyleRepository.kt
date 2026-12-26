@@ -451,7 +451,7 @@ class StyleRepository(
             ?: emptyList()
 
     private fun migrateText(id: String, text: String, origin: StyleOrigin): StyleTextResult =
-        when (val migrated = migrator.migrate(text)) {
+        when (val migrated = migrator.migrateForMerging(text)) {
             is StyleMigrationResult.Failed -> StyleTextResult.Rejected(id, migrated.errors)
             is StyleMigrationResult.Migrated -> StyleTextResult.Loaded(migrated.text, origin)
         }

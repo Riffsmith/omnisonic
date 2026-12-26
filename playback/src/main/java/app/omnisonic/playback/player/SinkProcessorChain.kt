@@ -2,7 +2,6 @@ package app.omnisonic.playback.player
 
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.audio.AudioProcessor
-import app.omnisonic.playback.audio.FadeAudioProcessor
 import app.omnisonic.playback.audio.MonoAudioProcessor
 import app.omnisonic.playback.audio.PeqAudioProcessor
 import app.omnisonic.playback.audio.ReplayGainAudioProcessor
@@ -30,9 +29,8 @@ class SinkProcessorChain(
     val replayGain: ReplayGainAudioProcessor = ReplayGainAudioProcessor(),
     val peq: PeqAudioProcessor = PeqAudioProcessor(),
     val mono: MonoAudioProcessor = MonoAudioProcessor(),
-    val fade: FadeAudioProcessor = FadeAudioProcessor(),
 ) {
-    fun toArray(): Array<AudioProcessor> = arrayOf(replayGain, peq, mono, fade)
+    fun toArray(): Array<AudioProcessor> = arrayOf(replayGain, peq, mono)
 
     fun apply(config: ProcessorConfig) {
         replayGain.setLinearFactor(config.replayGainLinear)

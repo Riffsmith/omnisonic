@@ -23,6 +23,7 @@ import app.omnisonic.core.model.style.NowPlayingBlock
 import app.omnisonic.core.model.style.NowPlayingBlockKind
 import app.omnisonic.core.model.style.OrientationPair
 import app.omnisonic.core.data.style.StyleReadResult
+import app.omnisonic.core.model.style.StyleCompactGeometry
 import app.omnisonic.core.model.style.StyleCompactPlayer
 import app.omnisonic.core.model.style.StyleDocument
 import app.omnisonic.core.model.style.StyleExpandedPlayer
@@ -220,6 +221,105 @@ class MiniPlayerCompactRenderTest {
 
         assertThat(play.left).isLessThan(artwork.left)
         assertThat(play.left).isLessThan(title.left)
+    }
+
+    @Test
+    fun leftHandedMirrorsThePaintedSlotOrderWithoutReorderingStoredButtons() {
+        val stored = StyleCompactPlayer()
+        val mirrored = stored.copy(geometry = StyleCompactGeometry(leftHanded = true))
+        setBar(
+            tokens = DefaultStyleTokens.copy(
+                nowPlaying = resolveNowPlayingLayout(StyleNowPlaying(compact = mirrored)),
+            ),
+        )
+
+        val play = composeRule.onNodeWithContentDescription("Play or pause", useUnmergedTree = true)
+            .getBoundsInRoot()
+        val artwork = artworkBounds()
+        val title = composeRule.onNodeWithText("Night Ride", useUnmergedTree = true)
+            .getBoundsInRoot()
+
+        assertThat(play.left).isLessThan(title.left)
+        assertThat(title.right).isAtMost(artwork.left)
+        assertThat(mirrored.buttons).isEqualTo(stored.buttons)
+        assertThat(resolveNowPlayingLayout(StyleNowPlaying(compact = mirrored)).compact.buttons)
+            .isEqualTo(resolveNowPlayingLayout(StyleNowPlaying(compact = stored)).compact.buttons)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w891dp-h411dp-land")
+    fun leftHandedMirrorsThePaintedSlotOrderInLandscapeToo() {
+        val stored = StyleCompactPlayer()
+        val mirrored = stored.copy(geometry = StyleCompactGeometry(leftHanded = true))
+        setBar(
+            tokens = DefaultStyleTokens.copy(
+                nowPlaying = resolveNowPlayingLayout(StyleNowPlaying(compact = mirrored)),
+            ),
+        )
+
+        val play = composeRule.onNodeWithContentDescription("Play or pause", useUnmergedTree = true)
+            .getBoundsInRoot()
+        val artwork = artworkBounds()
+        val title = composeRule.onNodeWithText("Night Ride", useUnmergedTree = true)
+            .getBoundsInRoot()
+
+        assertThat(play.left).isLessThan(title.left)
+        assertThat(title.right).isAtMost(artwork.left)
+        assertThat(mirrored.buttons).isEqualTo(stored.buttons)
+        assertThat(resolveNowPlayingLayout(StyleNowPlaying(compact = mirrored)).compact.buttons)
+            .isEqualTo(resolveNowPlayingLayout(StyleNowPlaying(compact = stored)).compact.buttons)
+    }
+
+    @Test
+    fun leftHandedThroughTheEditorRepaintsThePreviewWithoutReorderingStoredButtons() {
+        val editor = testStyleEditorGraph("compact-left-handed")
+        composeRule.setContent {
+            val tokens by editor.tokenSource.tokenFlow.collectAsState(
+                initial = DefaultStyleTokens,
+            )
+            OmnisonicTheme(tokens = tokens) {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    MiniPlayerBar(
+                        state = state(),
+                        swipeZoneRegistry = rememberSwipeZoneRegistry(),
+                        onTogglePlayPause = {},
+                        onPrevious = {},
+                        onNext = {},
+                        onExpand = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForEditorState {
+            editor.viewModel.compactState.value.activeId != null
+        }
+        composeRule.waitForIdle()
+        val before = composeRule.onNodeWithContentDescription("Play or pause", useUnmergedTree = true)
+            .getBoundsInRoot()
+        val titleBefore = composeRule.onNodeWithText("Night Ride", useUnmergedTree = true)
+            .getBoundsInRoot()
+        assertThat(before.left).isGreaterThan(titleBefore.left)
+
+        composeRule.runOnIdle {
+            editor.viewModel.setCompactLeftHanded(true)
+        }
+        composeRule.waitForEditorState {
+            editor.viewModel.compactState.value.geometry.leftHanded
+        }
+        composeRule.waitForIdle()
+
+        val play = composeRule.onNodeWithContentDescription("Play or pause", useUnmergedTree = true)
+            .getBoundsInRoot()
+        val artwork = artworkBounds()
+        val title = composeRule.onNodeWithText("Night Ride", useUnmergedTree = true)
+            .getBoundsInRoot()
+        assertThat(play.left).isLessThan(title.left)
+        assertThat(title.right).isAtMost(artwork.left)
+
+        val activeId = checkNotNull(editor.viewModel.compactState.value.activeId)
+        val stored = (editor.repository.read(activeId) as StyleReadResult.Loaded).document
+        assertThat(stored.nowPlaying.compact.buttons)
+            .isEqualTo(StyleDocument(id = activeId, name = stored.name).nowPlaying.compact.buttons)
     }
 
     @Test

@@ -144,6 +144,29 @@ class NowPlayingButtonSlotsTest {
     }
 
     @Test
+    fun `custom seek amounts are stated in the labels instead of ten seconds`() {
+        composeRule.setContent {
+            OmnisonicTheme {
+                NowPlayingButtonSlots(
+                    buttons = listOf(
+                        slot(PlayerAction.SEEK_BACK_10),
+                        slot(PlayerAction.SEEK_FORWARD_10),
+                    ),
+                    onAction = {},
+                    overflowActions = emptyList(),
+                    seekBackSeconds = 15,
+                    seekForwardSeconds = 30,
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Seek back 15 seconds").assertExists()
+        composeRule.onNodeWithContentDescription("Seek forward 30 seconds").assertExists()
+        composeRule.onAllNodesWithContentDescription("Seek back 10 seconds").assertCountEquals(0)
+        composeRule.onAllNodesWithContentDescription("Seek forward 10 seconds").assertCountEquals(0)
+    }
+
+    @Test
     fun `the overflow only offers actions without a visible slot`() {
         slots(
             buttons = listOf(slot(PlayerAction.NEXT)),

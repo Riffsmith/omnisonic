@@ -11,7 +11,49 @@ data class StylePages(
     val genres: StyleListLayout = StyleListLayout(),
     val songs: StyleListLayout = StyleListLayout(),
     val playlists: StyleListLayout = StyleListLayout(),
+    val albumTracks: StyleListLayout = StyleListLayout(),
+    val artistAlbums: StyleListLayout = StyleListLayout(),
+    val artistSongs: StyleListLayout = StyleListLayout(),
+    val genreSongs: StyleListLayout = StyleListLayout(),
+    val playlistTracks: StyleListLayout = StyleListLayout(),
+    val headerThumbnails: StyleHeaderThumbnails = StyleHeaderThumbnails(),
+    val collapsed: StyleCollapsedDefaults = StyleCollapsedDefaults(),
+    val chrome: StyleLibraryChrome = StyleLibraryChrome(),
+    val metadata: StyleRowMetadata = StyleRowMetadata(),
 )
+
+data class StyleHeaderThumbnails(
+    val album: HeaderThumbnailStyle = HeaderThumbnailStyle.ROUNDED,
+    val artist: HeaderThumbnailStyle = HeaderThumbnailStyle.ROUNDED,
+    val genre: HeaderThumbnailStyle = HeaderThumbnailStyle.ROUNDED,
+    val playlist: HeaderThumbnailStyle = HeaderThumbnailStyle.ROUNDED,
+)
+
+enum class HeaderThumbnailStyle { SQUARE, ROUNDED, CIRCLE, HIDDEN }
+
+data class StyleCollapsedDefaults(
+    val artistAlbums: Boolean = false,
+    val artistSongs: Boolean = false,
+)
+
+data class StyleLibraryChrome(
+    val showItemCount: Boolean = true,
+)
+
+data class StyleRowMetadata(
+    val songInfo: List<RowInfoField> = emptyList(),
+)
+
+enum class RowInfoField {
+    CODEC,
+    BITRATE,
+    SAMPLE_RATE,
+    FILE_FORMAT,
+    YEAR,
+    GENRE,
+    PLAY_COUNT,
+    LAST_PLAYED,
+}
 
 data class StyleListLayout(
     val columns: OrientationPair<Int> = DEFAULT_COLUMNS,

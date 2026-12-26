@@ -37,6 +37,7 @@ data class StyleTokens(
     val fonts: FontTokens,
     val nowPlaying: ResolvedNowPlayingLayout,
     val library: ResolvedLibraryLayout = resolveLibraryLayout(StylePages()),
+    val navigation: ResolvedNavigationTokens = DefaultNavigationTokens,
 )
 
 @Immutable
@@ -549,6 +550,7 @@ val DefaultStyleTokens: StyleTokens = StyleTokens(
     motion = MotionTokens(),
     fonts = FontTokens(),
     nowPlaying = resolveNowPlayingLayout(StyleNowPlaying(), progressTokens = DefaultProgressTokens),
+    navigation = DefaultNavigationTokens,
 )
 
 /** Phase 9 swaps the implementation; Phase 5 has exactly one hard-coded default. */

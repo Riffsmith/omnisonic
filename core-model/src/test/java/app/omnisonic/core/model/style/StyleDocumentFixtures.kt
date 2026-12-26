@@ -42,6 +42,35 @@ internal fun fullStyleDocument(): StyleDocument = StyleDocument(
             columns = OrientationPair(portrait = 2, landscape = 4),
             spacingDp = OrientationPair(portrait = 4f, landscape = 12f),
         ),
+        albumTracks = StyleListLayout(
+            columns = OrientationPair(portrait = 1, landscape = 2),
+            spacingDp = OrientationPair(portrait = 5f, landscape = 6f),
+        ),
+        artistAlbums = StyleListLayout(
+            columns = OrientationPair(portrait = 2, landscape = 3),
+            spacingDp = OrientationPair(portrait = 7f, landscape = 8.5f),
+        ),
+        artistSongs = StyleListLayout(
+            columns = OrientationPair(portrait = 3, landscape = 4),
+            spacingDp = OrientationPair(portrait = 9f, landscape = 10f),
+        ),
+        genreSongs = StyleListLayout(
+            columns = OrientationPair(portrait = 4, landscape = 5),
+            spacingDp = OrientationPair(portrait = 11f, landscape = 12f),
+        ),
+        playlistTracks = StyleListLayout(
+            columns = OrientationPair(portrait = 5, landscape = 6),
+            spacingDp = OrientationPair(portrait = 13f, landscape = 14f),
+        ),
+        headerThumbnails = StyleHeaderThumbnails(
+            album = HeaderThumbnailStyle.SQUARE,
+            artist = HeaderThumbnailStyle.CIRCLE,
+            genre = HeaderThumbnailStyle.HIDDEN,
+            playlist = HeaderThumbnailStyle.SQUARE,
+        ),
+        collapsed = StyleCollapsedDefaults(artistAlbums = true, artistSongs = true),
+        chrome = StyleLibraryChrome(showItemCount = false),
+        metadata = StyleRowMetadata(songInfo = listOf(RowInfoField.CODEC, RowInfoField.YEAR)),
     ),
     nowPlaying = StyleNowPlaying(
         compact = StyleCompactPlayer(
@@ -70,7 +99,24 @@ internal fun fullStyleDocument(): StyleDocument = StyleDocument(
                 appearance = ProgressAppearance.HAIRLINE,
                 heightDp = 1f,
                 showRemainingTime = false,
+                color = StyleColorChoice(role = StyleColorRole.PRIMARY),
+                invertColors = true,
             ),
+            geometry = StyleCompactGeometry(
+                size = CompactPlayerSize.LARGE,
+                margins = StyleInsets(top = 4f, start = 8f, end = 12f, bottom = 16f),
+                cornerRadiusDp = 12f,
+                leftHanded = true,
+            ),
+            thumbnail = StyleThumbnail(
+                shape = ThumbnailShape.CIRCLE,
+                cornerPercent = 25f,
+                clickTogglesPlayPause = true,
+                showPauseButton = true,
+                rotation = ThumbnailRotation.FAST,
+            ),
+            seek = StyleSeek(backSeconds = 15, forwardSeconds = 30),
+            buttonColor = StyleColorChoice(role = StyleColorRole.CUSTOM, customHex = "#AABBCC"),
             // T8A-02: the compact surface has no independent fixed top bar; the
             // custom top bar below is the expanded portrait one.
         ),
@@ -82,6 +128,10 @@ internal fun fullStyleDocument(): StyleDocument = StyleDocument(
                 ),
                 topBar = StyleTopBar(
                     text = StyleTextBlocks(subtitle = StyleTextBlock(template = "%artist%", alignment = TextAlignment.END)),
+                ),
+                progress = StyleProgress(
+                    color = StyleColorChoice(role = StyleColorRole.SECONDARY),
+                    invertColors = true,
                 ),
             ),
             landscape = StyleExpandedPlayer(
@@ -107,5 +157,23 @@ internal fun fullStyleDocument(): StyleDocument = StyleDocument(
                 StyleGradientMeshBackdropLayer(intensity = 0.5f),
             ),
         ),
+    ),
+    navigation = StyleNavigation(
+        tabs = listOf(
+            StyleTabEntry(NavTab.HOME),
+            StyleTabEntry(NavTab.LIBRARY),
+            StyleTabEntry(NavTab.SEARCH, visible = false),
+            StyleTabEntry(NavTab.SETTINGS, visible = false),
+        ),
+        type = OrientationPair(
+            portrait = NavigationType.BOTTOM_BAR,
+            landscape = NavigationType.NAVIGATION_RAIL,
+        ),
+        inverted = true,
+        transparency = 0.25f,
+        floatingBar = StyleFloatingBar(enabled = true, fullWidth = true, horizontalPaddingDp = 24f),
+        statusBar = StyleSystemBarProtection(enabled = true, transparency = 0.2f),
+        navigationBar = StyleSystemBarProtection(enabled = true, transparency = 0.4f),
+        settingsShortcut = StyleSettingsShortcut(home = true, library = false),
     ),
 )

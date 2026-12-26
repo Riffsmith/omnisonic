@@ -3,10 +3,17 @@ package app.omnisonic.shell
 import androidx.test.core.app.ApplicationProvider
 import app.omnisonic.core.data.db.OmnisonicDatabaseFactory
 import app.omnisonic.core.data.db.entity.ProviderEntity
+import app.omnisonic.core.model.style.NavTab
+import app.omnisonic.core.model.style.StyleDocument
+import app.omnisonic.core.model.style.StyleNavigation
+import app.omnisonic.core.model.style.StyleTabEntry
+import app.omnisonic.feature.settings.shell.MainTab
+import app.omnisonic.style.ProfileStyleTokenSource
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -97,6 +104,40 @@ class ShellViewModelTest {
                     }
                 }!!.styleOfferVisible,
             ).isFalse()
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun tabsFollowVisibleNavigationTokensInOrder() = runBlocking {
+        val db = OmnisonicDatabaseFactory(
+            ApplicationProvider.getApplicationContext(),
+        ).openInMemory()
+        try {
+            val document = StyleDocument(
+                id = "nav-tabs",
+                name = "Nav tabs",
+                navigation = StyleNavigation(
+                    tabs = listOf(
+                        StyleTabEntry(NavTab.HOME, visible = false),
+                        StyleTabEntry(NavTab.LIBRARY),
+                        StyleTabEntry(NavTab.SETTINGS),
+                    ),
+                ),
+            )
+            val viewModel = ShellViewModel(
+                shellPreferences = tempShellStore("nav-tabs"),
+                database = db,
+                tokenSource = ProfileStyleTokenSource(flowOf(document)),
+            )
+            val state = withTimeout(TIMEOUT_MS) {
+                viewModel.state.first { it != null }
+            }!!
+            assertThat(state.tabs).containsExactly(
+                MainTab.LIBRARY,
+                MainTab.SETTINGS,
+            ).inOrder()
         } finally {
             db.close()
         }

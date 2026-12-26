@@ -15,6 +15,8 @@ class PlayerActionCommands(
     private val viewModel: NowPlayingViewModel,
     private val openQueue: () -> Unit,
     private val openLyrics: () -> Unit,
+    private val seekBackMs: Long = DEFAULT_SEEK_STEP_MS,
+    private val seekForwardMs: Long = DEFAULT_SEEK_STEP_MS,
 ) {
 
     fun dispatch(action: PlayerAction) {
@@ -25,8 +27,8 @@ class PlayerActionCommands(
             PlayerAction.NEXT -> viewModel.next()
             PlayerAction.SHUFFLE -> viewModel.toggleShuffle()
             PlayerAction.REPEAT -> viewModel.cycleRepeat()
-            PlayerAction.SEEK_BACK_10 -> viewModel.seekBy(-SEEK_STEP_MS)
-            PlayerAction.SEEK_FORWARD_10 -> viewModel.seekBy(SEEK_STEP_MS)
+            PlayerAction.SEEK_BACK_10 -> viewModel.seekBy(-seekBackMs)
+            PlayerAction.SEEK_FORWARD_10 -> viewModel.seekBy(seekForwardMs)
             PlayerAction.OPEN_QUEUE -> openQueue()
             PlayerAction.OPEN_LYRICS -> openLyrics()
             PlayerAction.STOP -> viewModel.stop()
@@ -37,4 +39,4 @@ class PlayerActionCommands(
     }
 }
 
-internal const val SEEK_STEP_MS: Long = 10_000L
+const val DEFAULT_SEEK_STEP_MS: Long = 10_000L

@@ -46,6 +46,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -345,7 +347,9 @@ fun QueueScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = pillBand),
-            )
+            ) { data ->
+                SwipeDismissSnackbar(data)
+            }
         }
     }
 }
@@ -805,6 +809,72 @@ private fun PlaybackQueueEntry.coverImageKey(): CoverImageKey? =
     coverImageId?.let { CoverImageKey(providerId, it) }
 
 /**
+ * The undo snackbar with horizontal swipe-to-dismiss. The X button from
+ * `withDismissAction` is the accessible twin; a swipe past the threshold
+ * springs the bar off-screen and dismisses it, which flows back as
+ * `SnackbarResult.Dismissed` so the pending undo expires with the bar.
+ */
+@Composable
+private fun SwipeDismissSnackbar(data: SnackbarData) {
+    val tokens = OmnisonicTheme.tokens
+    val scope = rememberCoroutineScope()
+    val offset = remember(data) { Animatable(0f) }
+    var widthPx by remember { mutableIntStateOf(0) }
+    val swipeSpring = remember(tokens.motion.nowPlayingExpand) {
+        spring<Float>(
+            dampingRatio = tokens.motion.nowPlayingExpand.dampingRatio,
+            stiffness = tokens.motion.nowPlayingExpand.stiffness,
+        )
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onSizeChanged { widthPx = it.width }
+            .testTag("queue-undo-snackbar")
+            .offset { IntOffset(offset.value.roundToInt(), 0) }
+            .pointerInput(data, widthPx) {
+                if (widthPx <= 0) return@pointerInput
+                val width = widthPx.toFloat()
+                detectHorizontalDragGestures(
+                    onDragCancel = {
+                        scope.launch { offset.animateTo(0f, swipeSpring) }
+                    },
+                    onDragEnd = {
+                        val target = QueueSwipeRules.settleTarget(
+                            offsetPx = offset.value,
+                            rowWidthPx = width,
+                            thresholdFraction = SNACKBAR_SWIPE_THRESHOLD_FRACTION,
+                        )
+                        scope.launch {
+                            offset.animateTo(target, swipeSpring)
+                            if (target != 0f) data.dismiss()
+                        }
+                    },
+                ) { change, dragAmount ->
+                    change.consume()
+                    scope.launch {
+                        offset.snapTo(
+                            QueueSwipeRules.dragOffset(
+                                current = offset.value,
+                                deltaXPx = dragAmount,
+                                rowWidthPx = width,
+                                startToEndEnabled = true,
+                            ),
+                        )
+                    }
+                }
+            },
+    ) {
+        // Do not pass fillMaxWidth here: Snackbar propagates minWidth into its
+        // one-row layout, which forces the action to full width and overlaps
+        // the message. The layout already fills up to the 600dp max width.
+        Snackbar(
+            snackbarData = data,
+        )
+    }
+}
+
+/**
  * One swipe direction's reveal (ui/queue-swipe.md §2): [thresholdFraction] of
  * the row width a release must pass to commit, the background and icon shown
  * behind the row, and the command run once the committed row has sprung
@@ -874,6 +944,8 @@ private const val BAR_COUNT = 3
 
 /** Static bar heights (fractions of the marker box); the user-approved paused look. */
 private val STATIC_BAR_FRACTIONS = listOf(0.55f, 0.85f, 0.65f)
+
+private const val SNACKBAR_SWIPE_THRESHOLD_FRACTION = 0.25f
 
 private const val MIN_BAR_HEIGHT_FRACTION = 0.35f
 private const val MAX_BAR_HEIGHT_FRACTION = 1f

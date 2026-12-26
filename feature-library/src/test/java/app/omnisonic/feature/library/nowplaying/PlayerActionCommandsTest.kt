@@ -101,6 +101,22 @@ class PlayerActionCommandsTest {
     }
 
     @Test
+    fun `configured seek amounts feed both seek slots`() {
+        val commands = PlayerActionCommands(
+            viewModel = viewModel,
+            openQueue = {},
+            openLyrics = {},
+            seekBackMs = 5_000L,
+            seekForwardMs = 30_000L,
+        )
+
+        commands.dispatch(PlayerAction.SEEK_BACK_10)
+        commands.dispatch(PlayerAction.SEEK_FORWARD_10)
+
+        assertThat(controller.seeks).containsExactly(25_000L, 60_000L).inOrder()
+    }
+
+    @Test
     fun `seek slots clamp to the known duration and floor at zero`() {
         commands().dispatch(PlayerAction.SEEK_BACK_10)
         controller.player.value = controller.player.value.copy(positionMs = 5_000)

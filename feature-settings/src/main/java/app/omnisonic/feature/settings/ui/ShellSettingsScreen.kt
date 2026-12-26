@@ -8,15 +8,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -34,8 +27,6 @@ import app.omnisonic.feature.settings.downloads.DownloadSettingsSection
 import app.omnisonic.feature.settings.downloads.DownloadSettingsViewModel
 import app.omnisonic.feature.settings.history.HistorySettingsSection
 import app.omnisonic.feature.settings.history.HistorySettingsViewModel
-import app.omnisonic.feature.settings.shell.MainTab
-import app.omnisonic.feature.settings.shell.ShellNavigationResolver
 import app.omnisonic.feature.settings.shell.ShellPreferences
 import app.omnisonic.feature.settings.shell.ShellSettingsViewModel
 import app.omnisonic.feature.settings.sync.LibrarySyncManagerSection
@@ -44,13 +35,12 @@ import app.omnisonic.feature.settings.sync.PendingSyncSection
 import app.omnisonic.feature.settings.sync.PendingSyncViewModel
 import app.omnisonic.feature.settings.transcode.TranscodeSettingsSection
 import app.omnisonic.feature.settings.transcode.TranscodeSettingsViewModel
-import app.omnisonic.style.NavigationLayout
 import app.omnisonic.style.OmnisonicTheme
 
 /**
- * Minimal shell settings (UI_SPEC.md §3.7): appearance (nav layout per
- * orientation, tab visibility/order), providers group, about row. Everything
- * else lands with its phase.
+ * Minimal shell settings (UI_SPEC.md §3.7): style editor row, providers group,
+ * playback and about rows. Navigation composition now lives in the style
+ * document and its editor, so no tab or navigation controls live here.
  */
 @Composable
 fun ShellSettingsScreen(
@@ -75,9 +65,6 @@ fun ShellSettingsScreen(
     ShellSettingsContent(
         prefs = current,
         appVersion = appVersion,
-        onSetTabVisible = viewModel::setTabVisible,
-        onMoveTab = viewModel::moveTab,
-        onSetNavOverride = viewModel::setNavOverride,
         onOpenProviders = onOpenProviders,
         onOpenStyleEditor = onOpenStyleEditor,
         syncViewModel = syncViewModel,
@@ -95,9 +82,6 @@ fun ShellSettingsScreen(
 private fun ShellSettingsContent(
     prefs: ShellPreferences,
     appVersion: String,
-    onSetTabVisible: (List<MainTab>, MainTab, Boolean) -> Unit,
-    onMoveTab: (List<MainTab>, MainTab, Int) -> Unit,
-    onSetNavOverride: (Boolean, NavigationLayout?) -> Unit,
     onOpenProviders: () -> Unit,
     onOpenStyleEditor: () -> Unit,
     syncViewModel: LibrarySyncManagerViewModel,
@@ -119,40 +103,8 @@ private fun ShellSettingsContent(
         verticalArrangement = Arrangement.spacedBy(spacing.xxs),
     ) {
         SectionHeader(stringResource(R.string.settings_group_appearance))
-        NavLayoutSetting(
-            title = stringResource(R.string.settings_nav_portrait),
-            isLandscape = false,
-            prefs = prefs,
-            onSetNavOverride = onSetNavOverride,
-        )
-        NavLayoutSetting(
-            title = stringResource(R.string.settings_nav_landscape),
-            isLandscape = true,
-            prefs = prefs,
-            onSetNavOverride = onSetNavOverride,
-        )
         TextButton(onClick = onOpenStyleEditor) {
             Text(stringResource(R.string.settings_style_editor))
-        }
-        Text(
-            text = stringResource(R.string.settings_group_tabs),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = spacing.sm),
-        )
-        MainTab.entries.forEach { tab ->
-            val visible = tab in prefs.visibleTabs
-            val orderIndex = prefs.visibleTabs.indexOf(tab)
-            TabRow(
-                tab = tab,
-                visible = visible,
-                canHide = prefs.visibleTabs.size > 1,
-                canMoveUp = visible && orderIndex > 0,
-                canMoveDown = visible && orderIndex < prefs.visibleTabs.lastIndex,
-                onSetVisible = { onSetTabVisible(prefs.visibleTabs, tab, it) },
-                onMoveUp = { onMoveTab(prefs.visibleTabs, tab, -1) },
-                onMoveDown = { onMoveTab(prefs.visibleTabs, tab, +1) },
-            )
         }
         SectionHeader(stringResource(R.string.settings_group_providers))
         TextButton(onClick = onOpenProviders) {
@@ -193,10 +145,6 @@ private fun ShellSettingsContent(
     }
 }
 
-/**
- * Opt-in HTTP logging. The summary states the privacy consequence next to the
- * switch, because the log file is shareable from the row above.
- */
 @Composable
 private fun NetworkLoggingRow(
     enabled: Boolean,
@@ -225,11 +173,6 @@ private fun NetworkLoggingRow(
     }
 }
 
-/**
- * Opens the system notification screen instead of holding an in-app switch:
- * media-session notifications are exempt from `POST_NOTIFICATIONS`, so the
- * platform screen is the one place that actually hides them.
- */
 @Composable
 private fun NotificationSettingsRow() {
     val context = LocalContext.current
@@ -239,67 +182,6 @@ private fun NotificationSettingsRow() {
         },
     ) {
         Text(stringResource(R.string.settings_notification_settings))
-    }
-}
-
-@Composable
-private fun NavLayoutSetting(
-    title: String,
-    isLandscape: Boolean,
-    prefs: ShellPreferences,
-    onSetNavOverride: (Boolean, NavigationLayout?) -> Unit,
-) {
-    val tokens = OmnisonicTheme.tokens
-    val resolved = ShellNavigationResolver.resolve(
-        tokens.layout,
-        prefs.portraitNavOverride,
-        prefs.landscapeNavOverride,
-        isLandscape,
-    )
-    Column(modifier = Modifier.padding(vertical = tokens.spacing.xxs)) {
-        Text(title, style = MaterialTheme.typography.bodyMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(tokens.spacing.sm)) {
-            FilterChip(
-                selected = resolved == NavigationLayout.BOTTOM_BAR,
-                onClick = { onSetNavOverride(isLandscape, NavigationLayout.BOTTOM_BAR) },
-                label = { Text(stringResource(R.string.settings_nav_bottom_bar)) },
-            )
-            FilterChip(
-                selected = resolved == NavigationLayout.RAIL,
-                onClick = { onSetNavOverride(isLandscape, NavigationLayout.RAIL) },
-                label = { Text(stringResource(R.string.settings_nav_rail)) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun TabRow(
-    tab: MainTab,
-    visible: Boolean,
-    canHide: Boolean,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
-    onSetVisible: (Boolean) -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Checkbox(
-            checked = visible,
-            onCheckedChange = onSetVisible,
-            enabled = canHide || !visible,
-        )
-        Text(tab.label(), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        IconButton(onClick = onMoveUp, enabled = canMoveUp) {
-            Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(R.string.settings_tab_move_up))
-        }
-        IconButton(onClick = onMoveDown, enabled = canMoveDown) {
-            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(R.string.settings_tab_move_down))
-        }
     }
 }
 

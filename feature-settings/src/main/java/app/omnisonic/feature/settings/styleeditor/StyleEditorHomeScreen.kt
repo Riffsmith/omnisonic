@@ -38,6 +38,11 @@ fun StyleEditorHomeCard(
     onMoveSection: (HomeSection, Int) -> Unit,
     onSetSectionVisible: (HomeSection, Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    settingsShortcutAvailable: Boolean = false,
+    settingsShortcutEnabled: Boolean = false,
+    canResetSettingsShortcut: Boolean = false,
+    onSetSettingsShortcut: (Boolean) -> Unit = {},
+    onResetSettingsShortcut: () -> Unit = {},
 ) {
     val tokens = OmnisonicTheme.tokens
     val spacing = tokens.spacing
@@ -82,6 +87,23 @@ fun StyleEditorHomeCard(
                         onSetSectionVisible = onSetSectionVisible,
                     )
                 }
+            }
+            if (settingsShortcutAvailable) {
+                Text(
+                    text = stringResource(R.string.style_editor_navigation_settings_shortcut),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                StyleEditorSettingsShortcutRow(
+                    label = stringResource(R.string.style_editor_navigation_home_shortcut),
+                    enabled = enabled,
+                    checked = settingsShortcutEnabled,
+                    reset = if (canResetSettingsShortcut) onResetSettingsShortcut else null,
+                    resetDescription = stringResource(
+                        R.string.style_editor_navigation_reset_home_shortcut_a11y,
+                    ),
+                    onCheckedChange = onSetSettingsShortcut,
+                )
             }
             state.failure?.let { failure ->
                 Text(

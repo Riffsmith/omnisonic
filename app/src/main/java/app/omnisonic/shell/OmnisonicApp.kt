@@ -1,6 +1,7 @@
 package app.omnisonic.shell
 
 import android.content.res.Configuration
+import android.util.Log
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.core.tween
@@ -9,18 +10,33 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -39,16 +55,24 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -66,6 +90,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import app.omnisonic.core.data.backup.SafBackupDocumentSink
 import app.omnisonic.core.data.style.SafStyleImportSource
+import app.omnisonic.core.model.style.NavTab
 import app.omnisonic.core.model.style.PlayerAction
 import app.omnisonic.feature.library.browse.LibraryBrowseViewModel
 import app.omnisonic.feature.library.browse.LibrarySection
@@ -74,6 +99,7 @@ import app.omnisonic.feature.library.history.HistoryViewModel
 import app.omnisonic.feature.library.home.HomeViewModel
 import app.omnisonic.feature.library.miniplayer.MiniPlayerUiState
 import app.omnisonic.feature.library.miniplayer.MiniPlayerViewModel
+import app.omnisonic.feature.library.nowplaying.DEFAULT_SEEK_STEP_MS
 import app.omnisonic.feature.library.nowplaying.NowPlayingViewModel
 import app.omnisonic.feature.library.nowplaying.PlayerActionCommands
 import app.omnisonic.feature.downloads.workspace.DownloadsRoute
@@ -97,11 +123,13 @@ import app.omnisonic.feature.settings.history.HistorySettingsViewModel
 import app.omnisonic.feature.settings.providers.ProviderSetupRoute
 import app.omnisonic.feature.settings.providers.ProviderSetupViewModel
 import app.omnisonic.feature.settings.shell.MainTab
-import app.omnisonic.feature.settings.shell.ShellNavigationResolver
+import app.omnisonic.log.LogExport
 import app.omnisonic.feature.settings.styleeditor.StyleEditorArea
 import app.omnisonic.feature.settings.styleeditor.StyleEditorAreaRoute
+import app.omnisonic.feature.settings.styleeditor.StyleEditorCompactCallbacks
 import app.omnisonic.feature.settings.styleeditor.StyleEditorHubRoute
 import app.omnisonic.feature.settings.styleeditor.StyleEditorImportExportCallbacks
+import app.omnisonic.feature.settings.styleeditor.StyleEditorNavigationCallbacks
 import app.omnisonic.feature.settings.styleeditor.StyleEditorViewModel
 import app.omnisonic.feature.settings.sync.LibrarySyncManagerViewModel
 import app.omnisonic.feature.settings.sync.LibrarySyncStepRoute
@@ -112,11 +140,14 @@ import app.omnisonic.feature.settings.ui.ShellSettingsScreen
 import app.omnisonic.feature.settings.R
 import app.omnisonic.feature.settings.shell.ShellSettingsViewModel
 import app.omnisonic.feature.settings.ui.label
+import app.omnisonic.BuildConfig
+import app.omnisonic.R as AppR
 import app.omnisonic.share.StyleExportShare
 import app.omnisonic.style.DefaultStyleTokenSource
 import app.omnisonic.style.NavigationLabelMode
 import app.omnisonic.style.NavigationLayout
 import app.omnisonic.style.ObservableStyleTokenSource
+import app.omnisonic.style.ResolvedFloatingBarTokens
 import app.omnisonic.style.OmnisonicTheme
 import app.omnisonic.style.TabSwipeMode
 import app.omnisonic.style.rememberSwipeZoneRegistry
@@ -238,16 +269,14 @@ fun OmnisonicShell(
     val tokens = OmnisonicTheme.tokens
     val isLandscape =
         LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val navLayout = ShellNavigationResolver.resolve(
-        tokens.layout,
-        state.portraitNavOverride,
-        state.landscapeNavOverride,
-        isLandscape,
-    )
+    val navLayout = tokens.navigation.typeFor(isLandscape)
     val labelMode = tokens.layout.labelModeFor(isLandscape)
     val swipeEnabled = tokens.layout.tabSwipeModeFor(isLandscape) == TabSwipeMode.ENABLED
     val tabRoutes = remember { MainTab.entries.map { it.id }.toSet() }
-    val showingTabs = (backStackEntry?.destination?.route ?: state.startRoute) in tabRoutes
+    val currentRouteForTabs = backStackEntry?.destination?.route ?: state.startRoute
+    val showingHiddenSettings = currentRouteForTabs == ShellRoutes.SETTINGS &&
+        MainTab.SETTINGS !in state.tabs
+    val showingTabs = currentRouteForTabs in tabRoutes && !showingHiddenSettings
 
     val scope = rememberCoroutineScope()
     val pagerState = rememberPagerState(
@@ -291,7 +320,9 @@ fun OmnisonicShell(
     }
     LaunchedEffect(state.tabs) {
         val route = backStackEntry?.destination?.route ?: state.startRoute
-        if (route in tabRoutes && state.tabs.none { it.id == route }) {
+        if (route in tabRoutes && state.tabs.none { it.id == route } &&
+            !(route == ShellRoutes.SETTINGS && showingHiddenSettings)
+        ) {
             state.tabs.firstOrNull()?.let { onTabSelect(it.id) }
         }
     }
@@ -427,7 +458,10 @@ fun OmnisonicShell(
             // state, so no rendered compact action can silently do nothing.
             val commandsViewModel = nowPlayingViewModelProvider()
             val commandsState by commandsViewModel.state.collectAsStateWithLifecycle()
-            val compactCommands = remember(commandsViewModel, sheet, onUserAction) {
+            val compactSeek = OmnisonicTheme.tokens.nowPlaying.compact.compactChrome?.seek
+            val seekBackMs = compactSeek?.backMs ?: DEFAULT_SEEK_STEP_MS
+            val seekForwardMs = compactSeek?.forwardMs ?: DEFAULT_SEEK_STEP_MS
+            val compactCommands = remember(commandsViewModel, sheet, onUserAction, seekBackMs, seekForwardMs) {
                 PlayerActionCommands(
                     viewModel = commandsViewModel,
                     openQueue = {
@@ -435,6 +469,8 @@ fun OmnisonicShell(
                         sheet.openSwipeUpTarget()
                     },
                     openLyrics = commandsViewModel::togglePane,
+                    seekBackMs = seekBackMs,
+                    seekForwardMs = seekForwardMs,
                 )
             }
             // T8R-C2: every compact slot action has exactly one command owner
@@ -506,23 +542,26 @@ fun OmnisonicShell(
                     .then(if (contentInset == ShellContentInset.NAVIGATION_BARS) Modifier.navigationBarsPadding() else Modifier)
                     .imePadding(),
             ) {
-                ShellNavRail(
-                    tabs = state.tabs,
-                    pagerState = pagerState,
-                    labelMode = labelMode,
-                    onSelect = onTabTapped,
-                    modifier = if (contentInset == ShellContentInset.NAVIGATION_BARS) {
-                        Modifier
-                    } else {
-                        Modifier.navigationBarsPadding()
-                    },
-                )
+                if (!tokens.navigation.inverted) {
+                    ShellNavRail(
+                        tabs = state.tabs,
+                        pagerState = pagerState,
+                        labelMode = labelMode,
+                        onSelect = onTabTapped,
+                        modifier = if (contentInset == ShellContentInset.NAVIGATION_BARS) {
+                            Modifier
+                        } else {
+                            Modifier.navigationBarsPadding()
+                        },
+                    )
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     ShellContentArea(
                         state = state,
                         pagerState = pagerState,
                         swipeEnabled = swipeEnabled,
                         showingTabs = showingTabs,
+                        showingHiddenSettings = showingHiddenSettings,
                         navController = controller,
                         settingsViewModel = settingsViewModel,
                         historySettingsViewModel = historySettingsViewModel,
@@ -560,6 +599,19 @@ fun OmnisonicShell(
                     )
                     miniPlayer(Modifier)
                 }
+                if (tokens.navigation.inverted) {
+                    ShellNavRail(
+                        tabs = state.tabs,
+                        pagerState = pagerState,
+                        labelMode = labelMode,
+                        onSelect = onTabTapped,
+                        modifier = if (contentInset == ShellContentInset.NAVIGATION_BARS) {
+                            Modifier
+                        } else {
+                            Modifier.navigationBarsPadding()
+                        },
+                    )
+                }
             }
         } else {
             Column(
@@ -568,11 +620,20 @@ fun OmnisonicShell(
                     .then(if (contentInset == ShellContentInset.NAVIGATION_BARS) Modifier.navigationBarsPadding() else Modifier)
                     .imePadding(),
             ) {
+                if (navLayout == NavigationLayout.BOTTOM_BAR && tokens.navigation.inverted) {
+                    ShellBottomBar(
+                        tabs = state.tabs,
+                        pagerState = pagerState,
+                        labelMode = labelMode,
+                        onSelect = onTabTapped,
+                    )
+                }
                 ShellContentArea(
                     state = state,
                     pagerState = pagerState,
                     swipeEnabled = swipeEnabled,
                     showingTabs = showingTabs,
+                    showingHiddenSettings = showingHiddenSettings,
                     navController = controller,
                     settingsViewModel = settingsViewModel,
                     historySettingsViewModel = historySettingsViewModel,
@@ -609,7 +670,7 @@ fun OmnisonicShell(
                     modifier = Modifier.weight(1f),
                 )
                 miniPlayer(Modifier)
-                if (navLayout == NavigationLayout.BOTTOM_BAR) {
+                if (navLayout == NavigationLayout.BOTTOM_BAR && !tokens.navigation.inverted) {
                     ShellBottomBar(
                         tabs = state.tabs,
                         pagerState = pagerState,
@@ -618,6 +679,48 @@ fun OmnisonicShell(
                     )
                 }
             }
+        }
+        val previewArea = backStackEntry?.arguments?.getString(ShellRoutes.ARG_AREA)
+        val gearPage = when {
+            currentRoute == ShellRoutes.HOME -> NavTab.HOME
+            currentRoute == ShellRoutes.LIBRARY -> NavTab.LIBRARY
+            currentRoute == ShellRoutes.STYLE_EDITOR_PREVIEW && previewArea == StyleEditorArea.HOME.id ->
+                NavTab.HOME
+
+            currentRoute == ShellRoutes.STYLE_EDITOR_PREVIEW && previewArea == StyleEditorArea.LIBRARY.id ->
+                NavTab.LIBRARY
+
+            else -> null
+        }
+        val gearEnabled = when (gearPage) {
+            NavTab.HOME -> tokens.navigation.settingsShortcut.home
+            NavTab.LIBRARY -> tokens.navigation.settingsShortcut.library
+            else -> false
+        }
+        if (gearEnabled && !showingHiddenSettings) {
+            val endPadding = tokens.layout.pagePadding +
+                if (isLandscape && navLayout == NavigationLayout.RAIL && tokens.navigation.inverted) {
+                    tokens.layout.railWidth
+                } else {
+                    0.dp
+                }
+            SettingsGearButton(
+                onClick = {
+                    if (MainTab.SETTINGS in state.tabs) {
+                        onTabTapped(MainTab.SETTINGS)
+                    } else {
+                        controller.navigateTo(ShellRoutes.SETTINGS)
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(
+                        top = tokens.layout.pagePadding,
+                        start = tokens.layout.pagePadding,
+                        end = endPadding,
+                    ),
+            )
         }
         if ((state.styleOfferVisible || offerPresented) && !offerDismissed) {
             StyleOfferCard(
@@ -637,6 +740,87 @@ fun OmnisonicShell(
             swipeUpTarget = swipeUpTargetSheet,
             nowPlaying = nowPlayingSheet,
         )
+        val density = LocalDensity.current
+        val statusHeight = with(density) {
+            WindowInsets.statusBars.getBottom(this).toDp()
+        }
+        val navigationHeight = with(density) {
+            WindowInsets.navigationBars.getBottom(this).toDp()
+        }
+        SystemBarProtectionOverlay(
+            statusHeight = statusHeight,
+            navigationHeight = navigationHeight,
+        )
+    }
+}
+
+@Composable
+private fun SettingsGearButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = OmnisonicTheme.tokens
+    Surface(
+        shape = RoundedCornerShape(tokens.shapes.cornerScale.extraLarge),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shadowElevation = tokens.spacing.xs,
+        modifier = modifier,
+    ) {
+        IconButton(onClick = onClick) {
+            Icon(
+                imageVector = Icons.Filled.Settings,
+                contentDescription = stringResource(AppR.string.open_settings),
+            )
+        }
+    }
+}
+
+/**
+ * Non-interactive system-bar protection above content and player. Each bar
+ * uses its own switch, the resolved style background and alpha, and the real
+ * inset height. Padding elsewhere is unchanged.
+ */
+@Composable
+internal fun SystemBarProtectionOverlay(
+    statusHeight: Dp,
+    navigationHeight: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = OmnisonicTheme.tokens
+    val status = tokens.navigation.statusBar
+    val navigation = tokens.navigation.navigationBar
+    val statusZero = status.enabled && statusHeight <= 0.dp
+    val navigationZero = navigation.enabled && navigationHeight <= 0.dp
+    LaunchedEffect(statusZero, navigationZero) {
+        if (statusZero || navigationZero) {
+            Log.w(
+                "SystemBarProtection",
+                "system bar protection is enabled but the inset height is zero",
+            )
+        }
+    }
+    Box(modifier.fillMaxSize()) {
+        if (status.enabled && statusHeight > 0.dp) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(statusHeight)
+                    .background(MaterialTheme.colorScheme.background.copy(alpha = status.alpha))
+                    .testTag("systemBarProtectionStatus"),
+            )
+        }
+        if (navigation.enabled && navigationHeight > 0.dp) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(navigationHeight)
+                    .background(MaterialTheme.colorScheme.background.copy(alpha = navigation.alpha))
+                    .testTag("systemBarProtectionNavigation"),
+            )
+        }
     }
 }
 
@@ -656,6 +840,7 @@ private fun ShellContentArea(
     pagerState: PagerState,
     swipeEnabled: Boolean,
     showingTabs: Boolean,
+    showingHiddenSettings: Boolean,
     navController: NavHostController,
     settingsViewModel: ShellSettingsViewModel,
     historySettingsViewModel: HistorySettingsViewModel,
@@ -688,6 +873,7 @@ private fun ShellContentArea(
     onOpenPlaylist: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     Box(modifier) {
         ShellNavHost(
             navController = navController,
@@ -739,6 +925,57 @@ private fun ShellContentArea(
                 .fillMaxSize()
                 .zIndex(if (showingTabs) 1f else 0f),
         )
+        if (showingHiddenSettings) {
+            Surface(
+                color = MaterialTheme.colorScheme.background,
+                contentColor = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(2f),
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = OmnisonicTheme.tokens.spacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
+                            onClick = {
+                                if (!navController.popBackStack()) {
+                                    state.tabs.firstOrNull()?.let(onTabTapped)
+                                }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.provider_setup_back),
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.settings_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
+                    ShellSettingsScreen(
+                        appVersion = BuildConfig.VERSION_NAME,
+                        onOpenProviders = onOpenSetup,
+                        onOpenDownloads = onOpenDownloads,
+                        onOpenStyleEditor = onOpenStyleEditor,
+                        syncViewModel = syncManagerViewModel,
+                        pendingSyncViewModel = pendingSyncViewModel,
+                        viewModel = settingsViewModel,
+                        historySettingsViewModel = historySettingsViewModel,
+                        downloadSettingsViewModel = downloadSettingsViewModelProvider(),
+                        transcodeSettingsViewModel = transcodeSettingsViewModelProvider(),
+                        onShareLogs = {
+                            LogExport.shareIntent(context)?.let(context::startActivity)
+                        },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -784,19 +1021,93 @@ private fun ShellBottomBar(
     labelMode: NavigationLabelMode,
     onSelect: (MainTab) -> Unit,
 ) {
-    val navBarStyle = OmnisonicTheme.tokens.surfaces.navBar
+    val tokens = OmnisonicTheme.tokens
+    val navBarStyle = tokens.surfaces.navBar
+    val containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = navBarStyle.alpha)
     val selectedPage = pagerState.currentPage
-    NavigationBar(
-        containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = navBarStyle.alpha),
+    val floating = tokens.navigation.floatingBar
+    if (floating.enabled) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = floating.horizontalPadding,
+                    vertical = tokens.spacing.xs,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(tokens.shapes.cornerScale.extraLarge),
+                color = containerColor,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                shadowElevation = tokens.spacing.xxs,
+                modifier = if (floating.fullWidth) {
+                    Modifier.fillMaxWidth()
+                } else {
+                    Modifier.wrapContentWidth()
+                },
+            ) {
+                Row(
+                    modifier = Modifier
+                        .selectableGroup()
+                        .padding(
+                            horizontal = tokens.spacing.xs,
+                            vertical = tokens.spacing.xxs,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    tabs.forEachIndexed { index, tab ->
+                        FloatingTabItem(
+                            tab = tab,
+                            selected = index == selectedPage,
+                            labelMode = labelMode,
+                            fullWidth = floating.fullWidth,
+                            onClick = { onSelect(tab) },
+                        )
+                    }
+                }
+            }
+        }
+    } else {
+        NavigationBar(containerColor = containerColor) {
+            tabs.forEachIndexed { index, tab ->
+                NavigationBarItem(
+                    selected = index == selectedPage,
+                    onClick = { onSelect(tab) },
+                    icon = { Icon(tab.icon(), contentDescription = tab.label()) },
+                    label = navItemLabel(labelMode) { Text(tab.label()) },
+                    alwaysShowLabel = labelMode == NavigationLabelMode.ALL,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.FloatingTabItem(
+    tab: MainTab,
+    selected: Boolean,
+    labelMode: NavigationLabelMode,
+    fullWidth: Boolean,
+    onClick: () -> Unit,
+) {
+    val tokens = OmnisonicTheme.tokens
+    val label = tab.label()
+    Column(
+        modifier = (if (fullWidth) Modifier.weight(1f) else Modifier)
+            .selectable(selected = selected, onClick = onClick, role = Role.Tab)
+            .padding(horizontal = tokens.spacing.md, vertical = tokens.spacing.sm)
+            .semantics(mergeDescendants = true) {},
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(tokens.spacing.xxs),
     ) {
-        tabs.forEachIndexed { index, tab ->
-            NavigationBarItem(
-                selected = index == selectedPage,
-                onClick = { onSelect(tab) },
-                icon = { Icon(tab.icon(), contentDescription = tab.label()) },
-                label = navItemLabel(labelMode) { Text(tab.label()) },
-                alwaysShowLabel = labelMode == NavigationLabelMode.ALL,
-            )
+        Icon(
+            imageVector = tab.icon(),
+            contentDescription = if (labelMode == NavigationLabelMode.NONE) label else null,
+            modifier = Modifier.height(tokens.imagery.uiIconSize),
+        )
+        if (labelMode != NavigationLabelMode.NONE) {
+            Text(text = label, style = MaterialTheme.typography.labelMedium)
         }
     }
 }
@@ -1013,8 +1324,10 @@ internal fun ShellNavHost(
                 val appearanceState by editorViewModel.appearanceState.collectAsStateWithLifecycle()
                 val backgroundState by editorViewModel.backgroundState.collectAsStateWithLifecycle()
                 val nowPlayingState by editorViewModel.nowPlayingState.collectAsStateWithLifecycle()
+                val compactState by editorViewModel.compactState.collectAsStateWithLifecycle()
                 val homeState by editorViewModel.homeState.collectAsStateWithLifecycle()
                 val libraryState by editorViewModel.libraryState.collectAsStateWithLifecycle()
+                val navigationState by editorViewModel.navigationState.collectAsStateWithLifecycle()
                 val importExportState by editorViewModel.importExportState.collectAsStateWithLifecycle()
                 val advancedState by editorViewModel.advancedState.collectAsStateWithLifecycle()
                 val importExportContext = LocalContext.current
@@ -1046,6 +1359,35 @@ internal fun ShellNavHost(
                     onSetHomeSectionVisible = editorViewModel::setHomeSectionVisible,
                     libraryState = libraryState,
                     onStepLibraryColumns = editorViewModel::stepLibraryColumns,
+                    onStepLibrarySpacing = editorViewModel::stepLibrarySpacing,
+                    onSetHeaderThumbnail = editorViewModel::setHeaderThumbnail,
+                    onSetLibraryCollapsed = editorViewModel::setLibraryCollapsed,
+                    onSetLibraryShowItemCount = editorViewModel::setLibraryShowItemCount,
+                    onSetLibrarySongInfo = editorViewModel::setLibrarySongInfo,
+                    onResetLibraryField = editorViewModel::resetLibraryField,
+                    onResetLibrary = editorViewModel::resetLibraryScreen,
+                    navigationState = navigationState,
+                    navigationCallbacks = StyleEditorNavigationCallbacks(
+                        onMoveTab = editorViewModel::moveNavigationTab,
+                        onSetTabVisible = editorViewModel::setNavigationTabVisible,
+                        onSetType = editorViewModel::setNavigationType,
+                        onSetInverted = editorViewModel::setNavigationInverted,
+                        onSetTransparency = editorViewModel::setNavigationTransparency,
+                        onSetFloatingEnabled = editorViewModel::setFloatingBarEnabled,
+                        onSetFloatingFullWidth = editorViewModel::setFloatingBarFullWidth,
+                        onSetFloatingPadding = editorViewModel::setFloatingBarHorizontalPadding,
+                        onSetStatusEnabled = editorViewModel::setStatusBarProtectionEnabled,
+                        onSetStatusTransparency = editorViewModel::setStatusBarTransparency,
+                        onSetNavigationEnabled = editorViewModel::setNavigationBarProtectionEnabled,
+                        onSetNavigationTransparency = editorViewModel::setNavigationBarTransparency,
+                        onSetHomeSettingsShortcut = editorViewModel::setHomeSettingsShortcut,
+                        onSetLibrarySettingsShortcut = editorViewModel::setLibrarySettingsShortcut,
+                        onResetField = editorViewModel::resetNavigationField,
+                        onResetTabs = editorViewModel::resetNavigationTabs,
+                        onResetNavigation = editorViewModel::resetNavigationScreen,
+                        onDismissHideSettingsWarning =
+                            editorViewModel::dismissHideSettingsWarning,
+                    ),
                     appearanceState = appearanceState,
                     onSetColorSource = editorViewModel::setColorSource,
                     onSetSeedColor = editorViewModel::setSeedColor,
@@ -1062,6 +1404,26 @@ internal fun ShellNavHost(
                     onResetBackground = editorViewModel::resetBackground,
                     onResetBackgroundTo = editorViewModel::resetBackgroundTo,
                     nowPlayingState = nowPlayingState,
+                    compactState = compactState,
+                    compactCallbacks = StyleEditorCompactCallbacks(
+                        onSetSize = editorViewModel::setCompactSize,
+                        onStepMargin = editorViewModel::stepCompactMargin,
+                        onStepCornerRadius = editorViewModel::stepCompactCornerRadius,
+                        onSetLeftHanded = editorViewModel::setCompactLeftHanded,
+                        onSetThumbnailShape = editorViewModel::setCompactThumbnailShape,
+                        onStepThumbnailCorner = editorViewModel::stepCompactThumbnailCorner,
+                        onSetThumbnailClickToggle = editorViewModel::setCompactThumbnailClickToggle,
+                        onSetThumbnailShowPause = editorViewModel::setCompactThumbnailShowPause,
+                        onSetThumbnailRotation = editorViewModel::setCompactThumbnailRotation,
+                        onSetButtonColorRole = editorViewModel::setCompactButtonColorRole,
+                        onSetButtonColorHex = editorViewModel::setCompactButtonColorHex,
+                        onSetProgressColorRole = editorViewModel::setCompactProgressColorRole,
+                        onSetProgressColorHex = editorViewModel::setCompactProgressColorHex,
+                        onSetProgressInvert = editorViewModel::setCompactProgressInvert,
+                        onStepSeekBack = editorViewModel::stepCompactSeekBack,
+                        onStepSeekForward = editorViewModel::stepCompactSeekForward,
+                        onResetField = editorViewModel::resetCompactField,
+                    ),
                     onSelectNowPlayingSurface = editorViewModel::selectNowPlayingSurface,
                     onMoveNowPlayingBlock = editorViewModel::moveNowPlayingBlock,
                     onSetNowPlayingBlockVisible = editorViewModel::setNowPlayingBlockVisible,
@@ -1069,6 +1431,8 @@ internal fun ShellNavHost(
                     onResetNowPlayingBlock = editorViewModel::resetNowPlayingBlock,
                     onResetNowPlayingButton = editorViewModel::resetNowPlayingButton,
                     onResetNowPlayingScreen = editorViewModel::resetNowPlayingScreen,
+                    onSetShowRemainingTime = editorViewModel::setShowRemainingTime,
+                    onResetShowRemainingTime = editorViewModel::resetShowRemainingTime,
                     onInsertNowPlayingPlaceholder = { slot, caret, placeholder ->
                         editorViewModel.insertTemplatePlaceholder(
                             nowPlayingState.surface,

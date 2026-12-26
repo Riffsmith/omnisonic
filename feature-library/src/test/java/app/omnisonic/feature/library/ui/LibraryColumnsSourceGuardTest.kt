@@ -32,6 +32,22 @@ class LibraryColumnsSourceGuardTest {
     }
 
     @Test
+    fun `detail row surfaces never read a column count`() {
+        val detailFiles = listOf(
+            "AlbumDetailScreen.kt",
+            "ArtistDetailScreen.kt",
+            "GenreDetailScreen.kt",
+            "PlaylistDetailScreen.kt",
+            "DetailScaffold.kt",
+        ).map { repositoryRoot().resolve("feature-library/src/main/java/app/omnisonic/feature/library/ui/$it") }
+        val violations = detailFiles.flatMap { file -> forbiddenIn(file, listOf(".columns")) }
+
+        if (violations.isNotEmpty()) {
+            fail("Detail row surfaces must ignore columns:\n" + violations.joinToString("\n"))
+        }
+    }
+
+    @Test
     fun `the style module carries no global grid pair`() {
         val tokens = repositoryRoot().resolve("style/src/main/java/app/omnisonic/style/StyleTokens.kt")
         val violations = forbiddenIn(tokens, listOf("gridColumns", "gridSpacing", "gridColumnsFor"))

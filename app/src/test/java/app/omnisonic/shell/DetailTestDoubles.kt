@@ -75,6 +75,12 @@ internal class NoopPlaybackController(
         sourceData: String?,
     ) = Unit
 
+    override suspend fun playShuffled(
+        entries: List<PlaybackQueueEntry>,
+        sourceType: String?,
+        sourceData: String?,
+    ) = Unit
+
     override fun playOrPause() = Unit
     override fun pause() = Unit
     override fun resume() = Unit

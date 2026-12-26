@@ -99,7 +99,7 @@ class StyleHomeCompositionTest {
         StyleDecoder.decode(document(home = """{"sections":$sections}"""))
 
     private fun document(home: String): String = """
-        {"schemaVersion":1,"id":"home-style","name":"Home style",
-         "app":{},"home":$home,"pages":{},"nowPlaying":{}}
+        {"schemaVersion":4,"id":"home-style","name":"Home style",
+         "app":{},"home":$home,"pages":{},"nowPlaying":{},"navigation":{}}
     """.trimIndent()
 }

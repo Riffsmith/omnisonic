@@ -3,6 +3,7 @@ package app.omnisonic.feature.library.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,8 +20,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.omnisonic.core.data.db.entity.AlbumEntity
@@ -28,12 +37,12 @@ import app.omnisonic.core.data.db.entity.ArtistEntity
 import app.omnisonic.core.data.db.entity.SongEntity
 import app.omnisonic.feature.library.R
 import app.omnisonic.feature.library.browse.BrowseUiState
-import app.omnisonic.feature.library.browse.LibrarySection
 import app.omnisonic.feature.library.detail.DetailKind
 import app.omnisonic.feature.library.detail.DetailUiState
 import app.omnisonic.feature.library.detail.DetailViewModel
 import app.omnisonic.provider.api.CoverImageKey
 import app.omnisonic.style.OmnisonicTheme
+import app.omnisonic.style.ResolvedListGeometry
 
 /**
  * Artist detail (UI_SPEC.md §3.5): header, top tracks (most played first),
@@ -55,11 +64,20 @@ fun ArtistDetailScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val trackGeometry = libraryGeometry(DetailKind.ARTIST.trackList())
+    val albumGeometry = libraryGeometry(artistAlbumStripList)
     when (val current = state) {
-        DetailUiState.Loading -> DetailLoadingBody()
+        DetailUiState.Loading -> DetailLoadingBody(trackGeometry)
         DetailUiState.Missing -> DetailMissingBody(onBack)
         DetailUiState.Error -> DetailErrorBody(onRetry)
         is DetailUiState.Artist -> Column(modifier = modifier.fillMaxSize()) {
+            val tokens = OmnisonicTheme.tokens
+            var tracksExpanded by remember(current.header.id) {
+                mutableStateOf(!tokens.library.collapsed.artistSongs)
+            }
+            var albumsExpanded by remember(current.header.id) {
+                mutableStateOf(!tokens.library.collapsed.artistAlbums)
+            }
             DetailHeader(
                 cover = current.header.imagePath?.let { CoverImageKey(current.header.providerId, it) },
                 title = current.header.title,
@@ -67,16 +85,23 @@ fun ArtistDetailScreen(
                 meta = artistMeta(current.header),
                 onPlay = onPlayAll,
                 onShuffle = onShuffle,
+                headerThumbnail = tokens.library.headerThumbnails.artist,
             )
             ArtistBody(
                 tracks = current.tracks,
                 albums = current.albums,
+                tracksExpanded = tracksExpanded,
+                albumsExpanded = albumsExpanded,
+                onToggleTracks = { tracksExpanded = !tracksExpanded },
+                onToggleAlbums = { albumsExpanded = !albumsExpanded },
                 onPlayFrom = onPlayFrom,
                 onLoadMoreTracks = onLoadMoreTracks,
                 onLoadMoreAlbums = onLoadMoreAlbums,
                 onRetryTracks = onRetryTracks,
                 onRetryAlbums = onRetryAlbums,
                 onOpenAlbum = onOpenAlbum,
+                trackGeometry = trackGeometry,
+                albumGeometry = albumGeometry,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -114,66 +139,92 @@ fun ArtistDetailRoute(
 private fun ArtistBody(
     tracks: BrowseUiState<SongEntity>,
     albums: BrowseUiState<AlbumEntity>,
+    tracksExpanded: Boolean,
+    albumsExpanded: Boolean,
+    onToggleTracks: () -> Unit,
+    onToggleAlbums: () -> Unit,
     onPlayFrom: (Int) -> Unit,
     onLoadMoreTracks: () -> Unit,
     onLoadMoreAlbums: () -> Unit,
     onRetryTracks: () -> Unit,
     onRetryAlbums: () -> Unit,
     onOpenAlbum: (Long) -> Unit,
+    trackGeometry: ResolvedListGeometry,
+    albumGeometry: ResolvedListGeometry,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(modifier = modifier.fillMaxSize()) {
         item(key = "tracks-title") {
-            DetailSectionTitle(stringResource(R.string.detail_artist_top_tracks))
+            DetailSectionHeader(
+                titleRes = R.string.detail_artist_top_tracks,
+                expanded = tracksExpanded,
+                onToggle = onToggleTracks,
+            )
         }
-        when (tracks) {
-            is BrowseUiState.Content -> {
-                itemsIndexed(tracks.items, key = { _, song -> song.id }) { index, song ->
-                    TrackRow(song = song, onClick = { onPlayFrom(index) })
-                }
-                if (tracks.hasMore) {
-                    item(key = "tracks-more") {
-                        LoadMoreFooter(
-                            appending = tracks.appending,
-                            appendFailed = tracks.appendFailed,
-                            onLoadMore = onLoadMoreTracks,
+        if (tracksExpanded) {
+            when (tracks) {
+                is BrowseUiState.Content -> {
+                    itemsIndexed(tracks.items, key = { _, song -> song.id }) { index, song ->
+                        TrackRow(
+                            song = song,
+                            geometry = trackGeometry,
+                            onClick = { onPlayFrom(index) },
                         )
                     }
+                    if (tracks.hasMore) {
+                        item(key = "tracks-more") {
+                            LoadMoreFooter(
+                                appending = tracks.appending,
+                                appendFailed = tracks.appendFailed,
+                                onLoadMore = onLoadMoreTracks,
+                            )
+                        }
+                    }
                 }
-            }
-            BrowseUiState.Loading -> item(key = "tracks-loading") {
-                TrackPlaceholders(Modifier.fillParentMaxHeight(ARTIST_SECTION_MAX_FRACTION))
-            }
-            BrowseUiState.Empty -> item(key = "tracks-empty") {
-                DetailMessageBody(
-                    text = stringResource(R.string.detail_body_empty),
-                    modifier = Modifier.fillParentMaxHeight(ARTIST_SECTION_MAX_FRACTION),
-                )
-            }
-            BrowseUiState.Error -> item(key = "tracks-error") {
-                DetailErrorBody(
-                    onRetry = onRetryTracks,
-                    modifier = Modifier.fillParentMaxHeight(ARTIST_SECTION_MAX_FRACTION),
-                )
+                BrowseUiState.Loading -> item(key = "tracks-loading") {
+                    TrackPlaceholders(
+                        modifier = Modifier.fillParentMaxHeight(ARTIST_SECTION_MAX_FRACTION),
+                        geometry = trackGeometry,
+                    )
+                }
+                BrowseUiState.Empty -> item(key = "tracks-empty") {
+                    DetailMessageBody(
+                        text = stringResource(R.string.detail_body_empty),
+                        modifier = Modifier.fillParentMaxHeight(ARTIST_SECTION_MAX_FRACTION),
+                    )
+                }
+                BrowseUiState.Error -> item(key = "tracks-error") {
+                    DetailErrorBody(
+                        onRetry = onRetryTracks,
+                        modifier = Modifier.fillParentMaxHeight(ARTIST_SECTION_MAX_FRACTION),
+                    )
+                }
             }
         }
         item(key = "albums-title") {
-            DetailSectionTitle(stringResource(R.string.detail_artist_albums))
+            DetailSectionHeader(
+                titleRes = R.string.detail_artist_albums,
+                expanded = albumsExpanded,
+                onToggle = onToggleAlbums,
+            )
         }
-        when (albums) {
-            is BrowseUiState.Content -> item(key = "albums-strip") {
-                AlbumStrip(
-                    content = albums,
-                    onOpenAlbum = onOpenAlbum,
-                    onLoadMore = onLoadMoreAlbums,
-                )
-            }
-            BrowseUiState.Error -> item(key = "albums-error") {
-                TextButton(onClick = onRetryAlbums) {
-                    Text(stringResource(R.string.library_retry))
+        if (albumsExpanded) {
+            when (albums) {
+                is BrowseUiState.Content -> item(key = "albums-strip") {
+                    AlbumStrip(
+                        content = albums,
+                        geometry = albumGeometry,
+                        onOpenAlbum = onOpenAlbum,
+                        onLoadMore = onLoadMoreAlbums,
+                    )
                 }
+                BrowseUiState.Error -> item(key = "albums-error") {
+                    TextButton(onClick = onRetryAlbums) {
+                        Text(stringResource(R.string.library_retry))
+                    }
+                }
+                BrowseUiState.Loading, BrowseUiState.Empty -> Unit
             }
-            BrowseUiState.Loading, BrowseUiState.Empty -> Unit
         }
     }
 }
@@ -182,12 +233,13 @@ private fun ArtistBody(
 @Composable
 private fun AlbumStrip(
     content: BrowseUiState.Content<AlbumEntity>,
+    geometry: ResolvedListGeometry,
     onOpenAlbum: (Long) -> Unit,
     onLoadMore: () -> Unit,
 ) {
     val tokens = OmnisonicTheme.tokens
-    // The strip is an album surface, so its gap follows the resolved Albums group.
-    val geometry = libraryGeometry(LibrarySection.ALBUMS)
+    // The strip is its own artist-albums surface: spacing is the horizontal gap,
+    // and columns are ignored.
     LazyRow(
         contentPadding = PaddingValues(horizontal = tokens.layout.pagePadding),
         horizontalArrangement = Arrangement.spacedBy(geometry.spacing),
@@ -246,17 +298,47 @@ private fun AlbumStripTile(
 private const val ARTIST_SECTION_MAX_FRACTION = 0.5f
 
 @Composable
-private fun DetailSectionTitle(text: String) {
+private fun DetailSectionHeader(
+    titleRes: Int,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
     val tokens = OmnisonicTheme.tokens
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleMedium,
-        color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.padding(
-            horizontal = tokens.layout.pagePadding,
-            vertical = tokens.spacing.sm,
-        ),
+    val title = stringResource(titleRes)
+    val actionLabel = stringResource(
+        if (expanded) R.string.detail_artist_section_hide else R.string.detail_artist_section_show,
     )
+    val actionDescription = stringResource(
+        if (expanded) R.string.detail_artist_hide_a11y else R.string.detail_artist_show_a11y,
+        title,
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                start = tokens.layout.pagePadding,
+                end = tokens.layout.pagePadding,
+                top = tokens.spacing.sm,
+                bottom = tokens.spacing.sm,
+            ),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(
+            onClick = onToggle,
+            modifier = Modifier.semantics {
+                role = Role.Button
+                contentDescription = actionDescription
+            },
+        ) {
+            Text(actionLabel)
+        }
+    }
 }
 
 @Composable

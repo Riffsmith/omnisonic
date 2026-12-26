@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test
 class StyleNowPlayingBlocksTest {
 
     private fun document(nowPlaying: String): String =
-        """{"schemaVersion":1,"id":"style-id","name":"Style name","app":{},"home":{},"pages":{},"nowPlaying":$nowPlaying}"""
+        """{"schemaVersion":4,"id":"style-id","name":"Style name","app":{},"home":{},"pages":{},"nowPlaying":$nowPlaying,"navigation":{}}"""
 
     private fun rejected(json: String): StyleDecodeResult.Rejected =
         when (val result = StyleDecoder.decode(json)) {
@@ -140,10 +140,10 @@ class StyleNowPlayingBlocksTest {
     }
 
     @Test
-    fun `a compact top bar with its own text rejects before it can be written`() {
-        // T8A-02: the compact bar is one row and has no fixed top bar; a
-        // distinct one would persist but never paint, so it must reject.
-        val rejected = rejected(
+    fun `a stored custom compact top bar is dropped on decode so the style stays usable`() {
+        // T8A-02 migration: an older saved style may carry a custom compact
+        // topBar; dropping it keeps the rest of the document usable.
+        val decoded = accepted(
             document(
                 """{"compact":{
                     "topBar":{"text":{"title":{"template":"%album%"}}}
@@ -151,12 +151,17 @@ class StyleNowPlayingBlocksTest {
             ),
         )
 
-        assertThat(rejected.errors).hasSize(1)
-        assertThat(rejected.firstMessage).isEqualTo(
-            "nowPlaying.compact.topBar: the compact player has no independent fixed top bar; " +
-                "edit the compact text blocks instead",
-        )
+        assertThat(decoded.document.nowPlaying.compact.topBar).isEqualTo(StyleTopBar())
+        assertThat(decoded.warnings).isEmpty()
 
+        val text = written(decoded.document)
+        val compact = text.substringAfter("\"compact\": {").substringBefore("\"expanded\"")
+        assertThat(compact).doesNotContain("%album%")
+        assertThat(accepted(text).document).isEqualTo(decoded.document)
+    }
+
+    @Test
+    fun `an in-memory compact top bar with its own text rejects before it can be written`() {
         val failedWrite = StyleWriter.write(
             StyleDocument(id = "compact-top-bar", name = "Compact top bar").copy(
                 nowPlaying = StyleNowPlaying(
@@ -170,7 +175,14 @@ class StyleNowPlayingBlocksTest {
                 ),
             ),
         )
-        assertThat(failedWrite).isInstanceOf(StyleWriteResult.Failed::class.java)
+
+        val failed = failedWrite as? StyleWriteResult.Failed
+            ?: throw AssertionError("expected a failure, got $failedWrite")
+        assertThat(failed.errors).hasSize(1)
+        assertThat(failed.firstMessage).isEqualTo(
+            "nowPlaying.compact.topBar: the compact player has no independent fixed top bar; " +
+                "edit the compact text blocks instead",
+        )
     }
 
     @Test

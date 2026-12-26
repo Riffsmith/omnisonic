@@ -1,8 +1,14 @@
 package app.omnisonic.feature.library.ui
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode as AnimationRepeatMode
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,9 +25,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -33,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -47,19 +62,24 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import app.omnisonic.core.model.style.NowPlayingBlockKind
 import app.omnisonic.core.model.style.PlayerAction
 import app.omnisonic.core.model.style.StyleTemplateValues
+import app.omnisonic.core.model.style.ThumbnailShape
 import app.omnisonic.feature.library.R
+import app.omnisonic.feature.library.nowplaying.DEFAULT_SEEK_STEP_MS
 import app.omnisonic.feature.library.miniplayer.MiniPlayerExpandRules
 import app.omnisonic.feature.library.miniplayer.MiniPlayerSettle
 import app.omnisonic.feature.library.miniplayer.MiniPlayerUiState
 import app.omnisonic.feature.library.player.PlayerSheetStops
 import app.omnisonic.feature.library.player.PlayerSheetVelocity
 import app.omnisonic.playback.api.queue.RepeatMode
+import app.omnisonic.provider.api.CoverImageKey
 import app.omnisonic.style.GestureTwin
 import app.omnisonic.style.OmnisonicTheme
 import app.omnisonic.style.ResolvedPlayerText
+import app.omnisonic.style.ResolvedThumbnail
 import app.omnisonic.style.ResolvedTextBlock
 import app.omnisonic.style.SwipeAxis
 import app.omnisonic.style.SwipeZone
@@ -69,6 +89,7 @@ import app.omnisonic.style.SwipeZoneRules
 import app.omnisonic.style.gestureTwins
 import app.omnisonic.style.resolveText
 import app.omnisonic.style.swipeZone
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /**
@@ -127,6 +148,14 @@ fun MiniPlayerBar(
     val surface = tokens.surfaces.miniPlayer
     val player = tokens.nowPlaying.compact
     val model = compactBarModel(player)
+    val compactChrome = player.compactChrome
+    val geometry = compactChrome?.geometry
+    val thumbnail = compactChrome?.thumbnail
+    val barHeight = geometry?.barHeight ?: tokens.layout.nowPlayingBarHeight
+    val leftHanded = geometry?.leftHanded == true
+    val seek = compactChrome?.seek
+    val seekBackSeconds = ((seek?.backMs ?: DEFAULT_SEEK_STEP_MS) / 1000L).toInt()
+    val seekForwardSeconds = ((seek?.forwardMs ?: DEFAULT_SEEK_STEP_MS) / 1000L).toInt()
     val text = player.resolveText(
         StyleTemplateValues(
             title = entry.title,
@@ -139,10 +168,10 @@ fun MiniPlayerBar(
         listOf(GestureTwin(GESTURE_MINI_EXPAND, expandLabel, expandLabel))
     }
     val density = LocalDensity.current
-    val travelPx = with(density) { tokens.layout.nowPlayingBarHeight.toPx() }
+    val travelPx = with(density) { barHeight.toPx() }
     val liftPx = with(density) { tokens.spacing.xl.toPx() }
     val barExitPx = with(density) {
-        (tokens.layout.nowPlayingBarHeight + tokens.spacing.md).toPx()
+        (barHeight + tokens.spacing.md).toPx()
     }
     val motion = tokens.motion.nowPlayingExpand
     val expandSpec = remember(motion) {
@@ -164,34 +193,49 @@ fun MiniPlayerBar(
         targetValue = if (progressHold) heldProgress else state.progress,
     )
 
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = surface.alpha),
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        border = if (surface.borderAlpha > 0f) {
-            BorderStroke(
-                Dp.Hairline,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = surface.borderAlpha),
-            )
-        } else {
-            null
-        },
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(tokens.layout.nowPlayingBarHeight)
-            .then(
-                if (sheetPosition == null) {
-                    Modifier
-                } else {
-                    Modifier.graphicsLayer {
-                        val exit = barExitProgress(sheetPosition())
-                        translationY = exit * barExitPx
-                        alpha = 1f - exit
-                    }
-                },
-            )
-            .swipeZone(swipeZoneRegistry, SwipeAxis.VERTICAL, SwipeZoneRole.DRAG_HANDLE)
-            .gestureTwins(twins) { onExpand() }
-            .pointerInput(expandSpec, travelPx, flingVelocityPx) {
+            .padding(
+                start = geometry?.margins?.start ?: 0.dp,
+                end = geometry?.margins?.end ?: 0.dp,
+                top = geometry?.margins?.top ?: 0.dp,
+                bottom = geometry?.margins?.bottom ?: 0.dp,
+            ),
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = surface.alpha),
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = if ((geometry?.cornerRadius ?: 0.dp) > 0.dp) {
+                RoundedCornerShape(geometry!!.cornerRadius)
+            } else {
+                RectangleShape
+            },
+            border = if (surface.borderAlpha > 0f) {
+                BorderStroke(
+                    Dp.Hairline,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = surface.borderAlpha),
+                )
+            } else {
+                null
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(barHeight)
+                .then(
+                    if (sheetPosition == null) {
+                        Modifier
+                    } else {
+                        Modifier.graphicsLayer {
+                            val exit = barExitProgress(sheetPosition())
+                            translationY = exit * barExitPx
+                            alpha = 1f - exit
+                        }
+                    },
+                )
+                .swipeZone(swipeZoneRegistry, SwipeAxis.VERTICAL, SwipeZoneRole.DRAG_HANDLE)
+                .gestureTwins(twins) { onExpand() }
+                .pointerInput(expandSpec, travelPx, flingVelocityPx) {
                 val dragZone = SwipeZone(
                     key = DRAG_ZONE_KEY,
                     axis = SwipeAxis.VERTICAL,
@@ -298,16 +342,14 @@ fun MiniPlayerBar(
                     }
                     .padding(horizontal = tokens.spacing.sm),
             ) {
-                model.slots.forEach { slot ->
+                val slots = if (leftHanded) model.slots.reversed() else model.slots
+                slots.forEach { slot ->
                     when (slot) {
-                        CompactBarSlot.Artwork -> CoverImage(
+                        CompactBarSlot.Artwork -> CompactThumbnail(
                             cover = entry.cover,
-                            contentDescription = null,
-                            modifier = Modifier
-                                .size(tokens.imagery.listThumbSize)
-                                // T8A-01: the slot tag lets a renderer test read the
-                                // resolved artwork position, not just its presence.
-                                .testTag(MINI_PLAYER_ARTWORK_TAG),
+                            isPlaying = state.isPlaying,
+                            thumbnail = thumbnail,
+                            onAction = onAction,
                         )
 
                         is CompactBarSlot.TextColumn -> CompactTextColumn(
@@ -316,15 +358,29 @@ fun MiniPlayerBar(
                             modifier = Modifier.weight(1f),
                         )
 
-                        CompactBarSlot.Controls -> NowPlayingButtonSlots(
-                            buttons = model.buttons,
-                            onAction = onAction,
-                            isPlaying = state.isPlaying,
-                            shuffleEnabled = shuffleEnabled,
-                            repeatMode = repeatMode,
-                            overflowActions = emptyList(),
-                            horizontalArrangement = Arrangement.spacedBy(tokens.spacing.sm),
-                        )
+                        CompactBarSlot.Controls -> {
+                            val buttonsContent: @Composable () -> Unit = {
+                                NowPlayingButtonSlots(
+                                    buttons = model.buttons,
+                                    onAction = onAction,
+                                    isPlaying = state.isPlaying,
+                                    shuffleEnabled = shuffleEnabled,
+                                    repeatMode = repeatMode,
+                                    overflowActions = emptyList(),
+                                    horizontalArrangement = Arrangement.spacedBy(tokens.spacing.sm),
+                                    seekBackSeconds = seekBackSeconds,
+                                    seekForwardSeconds = seekForwardSeconds,
+                                )
+                            }
+                            val buttonColor = compactChrome?.buttonColor
+                            if (buttonColor != null) {
+                                CompositionLocalProvider(LocalContentColor provides buttonColor) {
+                                    buttonsContent()
+                                }
+                            } else {
+                                buttonsContent()
+                            }
+                        }
 
                         CompactBarSlot.Fill -> Spacer(Modifier.weight(1f))
                     }
@@ -337,6 +393,88 @@ fun MiniPlayerBar(
                     height = compactProgress.heightDp,
                     trackColor = compactProgress.trackColor,
                     activeColor = compactProgress.activeColor,
+                )
+            }
+        }
+        }
+    }
+}
+
+@Composable
+private fun CompactThumbnail(
+    cover: CoverImageKey?,
+    isPlaying: Boolean,
+    thumbnail: ResolvedThumbnail?,
+    onAction: (PlayerAction) -> Unit,
+) {
+    val tokens = OmnisonicTheme.tokens
+    val thumbSize = tokens.imagery.listThumbSize
+    val shape = thumbnail?.shape ?: ThumbnailShape.ROUNDED
+    val corner = if (shape == ThumbnailShape.CIRCLE) {
+        thumbSize * 0.5f
+    } else {
+        thumbnail?.cornerRadius ?: tokens.shapes.cover
+    }
+    val rotation = thumbnail?.degreesPerSecond ?: 0f
+    val rotationDegrees = if (rotation > 0f && isPlaying) {
+        val transition = rememberInfiniteTransition(label = "thumbnail-rotation")
+        val angle by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = (360f / rotation * 1000f).roundToInt(),
+                    easing = LinearEasing,
+                ),
+                repeatMode = AnimationRepeatMode.Restart,
+            ),
+            label = "thumbnail-rotation-angle",
+        )
+        angle
+    } else {
+        0f
+    }
+    val clickToggles = thumbnail?.clickTogglesPlayPause == true
+    val toggleLabel = stringResource(R.string.mini_player_thumbnail_toggle)
+    Box(
+        modifier = Modifier
+            .size(thumbSize)
+            .then(
+                if (clickToggles) {
+                    Modifier
+                        .clickable(role = Role.Button) { onAction(PlayerAction.PLAY_PAUSE) }
+                        .semantics { contentDescription = toggleLabel }
+                } else {
+                    Modifier
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        CoverImage(
+            cover = cover,
+            contentDescription = null,
+            cornerRadius = corner,
+            modifier = Modifier
+                .size(thumbSize)
+                // T8A-01: the slot tag lets a renderer test read the
+                // resolved artwork position, not just its presence.
+                .testTag(MINI_PLAYER_ARTWORK_TAG)
+                .graphicsLayer { rotationZ = rotationDegrees },
+        )
+        if (thumbnail?.showPauseButton == true) {
+            val pauseDescription = stringResource(
+                if (isPlaying) R.string.mini_player_thumbnail_pause else R.string.mini_player_thumbnail_play,
+            )
+            IconButton(
+                onClick = { onAction(PlayerAction.PLAY_PAUSE) },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(22.dp),
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = pauseDescription,
+                    modifier = Modifier.size(14.dp),
                 )
             }
         }

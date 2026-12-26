@@ -23,6 +23,10 @@ data class StyleCompactPlayer(
         heightDp = 2f,
     ),
     val topBar: StyleTopBar = StyleTopBar(),
+    val geometry: StyleCompactGeometry = StyleCompactGeometry(),
+    val thumbnail: StyleThumbnail = StyleThumbnail(),
+    val seek: StyleSeek = StyleSeek(),
+    val buttonColor: StyleColorChoice? = null,
 ) {
     companion object {
         val DEFAULT_BLOCKS: List<NowPlayingBlock> = listOf(
@@ -148,10 +152,41 @@ data class StyleTextBlock(
 
 enum class TextAlignment { START, CENTER, END }
 
+data class StyleCompactGeometry(
+    val size: CompactPlayerSize = CompactPlayerSize.DEFAULT,
+    val margins: StyleInsets = StyleInsets(),
+    val cornerRadiusDp: Float = 0f,
+    val leftHanded: Boolean = false,
+)
+
+/**
+ * `cornerPercent == null` keeps the cover corner token so the shipped
+ * mini-player golden does not move; an explicit percent overrides it
+ * (`docs/omnisonic/style/style-nowplaying.md` §Compact chrome).
+ */
+data class StyleThumbnail(
+    val shape: ThumbnailShape = ThumbnailShape.ROUNDED,
+    val cornerPercent: Float? = null,
+    val clickTogglesPlayPause: Boolean = false,
+    val showPauseButton: Boolean = false,
+    val rotation: ThumbnailRotation = ThumbnailRotation.NONE,
+)
+
+data class StyleSeek(
+    val backSeconds: Int = 10,
+    val forwardSeconds: Int = 10,
+)
+
+enum class CompactPlayerSize { SMALL, DEFAULT, LARGE }
+enum class ThumbnailShape { SQUARE, ROUNDED, CIRCLE }
+enum class ThumbnailRotation { NONE, SLOW, FAST }
+
 data class StyleProgress(
     val appearance: ProgressAppearance = ProgressAppearance.SLIDER,
     val heightDp: Float = 4f,
     val showRemainingTime: Boolean = false,
+    val color: StyleColorChoice? = null,
+    val invertColors: Boolean = false,
 )
 
 enum class ProgressAppearance { SLIDER, HAIRLINE }

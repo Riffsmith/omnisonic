@@ -64,7 +64,6 @@ class PlaybackSettingsStoreTest {
         assertThat(store.notificationActions.first()).isEqualTo(
             DefaultNotificationActions.SLOT_DEFAULTS,
         )
-        assertThat(store.shortFadeMs.first()).isEqualTo(PlaybackSettingsStore.DEFAULT_SHORT_FADE_MS)
         scope.cancel()
     }
     @Test
@@ -78,7 +77,6 @@ class PlaybackSettingsStoreTest {
         store.setCacheFirst(true)
         store.setCacheSizeBytes(1024)
         store.setTransientLossAction(TransientLossAction.PAUSE)
-        store.setShortFadeMs(80)
         store.setNotificationActions(listOf(NotificationAction.SEEK_BACK_10, NotificationAction.NONE, NotificationAction.NONE, NotificationAction.NONE, NotificationAction.NONE))
 
         assertThat(store.offloadMode.first()).isEqualTo(OffloadMode.AUTO)
@@ -89,7 +87,6 @@ class PlaybackSettingsStoreTest {
         assertThat(store.cacheFirst.first()).isTrue()
         assertThat(store.cacheSizeBytes.first()).isEqualTo(1024)
         assertThat(store.transientLossAction.first()).isEqualTo(TransientLossAction.PAUSE)
-        assertThat(store.shortFadeMs.first()).isEqualTo(80)
         assertThat(store.notificationActions.first().first()).isEqualTo(NotificationAction.SEEK_BACK_10)
         scope.cancel()
     }

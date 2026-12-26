@@ -2,8 +2,8 @@
 
 Purpose: pin down what the style document's layout sections mean on screen: the data each Home
 section renders, how `home` is composed, ordered, hidden and persisted, and how `pages` resolves into
-the Library column groups. This file owns the Home row semantics, the Home composition and the
-Library column semantics (`pages`).
+the Library column groups and UI spec 03's Library presentation options. This file owns the Home row
+semantics, the Home composition and the Library semantics (`pages`).
 
 How derived: TODO 7a0 implemented the Home data adapter to the approved decisions D-99 (RQ-19 =
 read-only Home data adapter) and D-111 (RQ-28 = Home content semantics), over the existing local
@@ -22,10 +22,11 @@ tests (`StyleEditorHomeLibraryViewModelTest`, `StyleEditorRouteTest`) through `c
 the only write path — the 7a `HomeCompositionWriter` was production-dead and was deleted (audit
 F-08, 2026-12-06). The per-orientation Library columns and the hub's use of the resolved
 Albums group (7b) are `[VERIFIED]` by `LibraryLayoutTest`, `LibraryColumnsTest` and
-`LibraryColumnsSourceGuardTest`. The editor screens themselves (7c) are not claimed here, and every rendered
-appearance is `[UNKNOWN device]`.
+`LibraryColumnsSourceGuardTest`. UI spec 03's additional surfaces and presentation options are
+`[VERIFIED]` by `LibraryLayoutTest`, `RowInfoFormatTest`, `HeaderThumbnailTest`,
+`DetailScreenRenderTest` and `StyleEditorRouteTest`. Rendered appearance stays `[UNKNOWN device]`.
 
-Date: 2026-12-03
+Date: 2026-12-25
 
 Links: `../decisions.md` (D-99, D-111), `ui/library-browse.md` (the `ProfileScope` read convention
 these queries follow), `style-schema.md` (`home` document shape), `style-nowplaying.md` (the sibling
@@ -199,21 +200,24 @@ Ordering/hide editor rows (7c) and Home row navigation are not part of TODO 7a; 
 columns are TODO 7b's own contract below. No new content source, ranking, schema
 key/version/migration, Room or DataStore change was made.
 
-## Library columns (`:style`, `:feature-library`) — TODO 7b
+## Library columns and presentation (`:style`, `:feature-library`) — TODO 7b, UI spec 03
 
 `pages.<list>.columns` and `pages.<list>.spacingDp` are stored per list and per orientation
 (`style-schema.md` §1.4). TODO 7b resolves them into typed, per-list geometry values in `:style` and
-wires every Library list and its loading placeholder to that one value.
+wires every Library list and its loading placeholder to that one value. UI spec 03 adds the five
+detail surfaces and resolves `headerThumbnails`, `collapsed`, `chrome` and `metadata` beside the
+geometry.
 
 ### Resolved model (`:style`)
 
-`LibraryLayout.kt` owns the resolved Library geometry, following the `HomeLayout.kt` shape (screens
+`LibraryLayout.kt` owns the resolved Library geometry and presentation, following the `HomeLayout.kt` shape (screens
 read typed resolved data, never a `StyleDocument`):
 
-- `LibraryList` — `ALBUMS`, `ARTISTS`, `GENRES`, `PLAYLISTS`, `SONGS`, one per `StylePages` entry.
+- `LibraryList` — `ALBUMS`, `ARTISTS`, `GENRES`, `PLAYLISTS`, `SONGS`, plus `ALBUM_TRACKS`, `ARTIST_ALBUMS`, `ARTIST_SONGS`, `GENRE_SONGS`, `PLAYLIST_TRACKS`.
 - `ResolvedListGeometry(columns: Int, spacing: Dp)` — one orientation's renderable values.
 - `ResolvedListLayout(portrait, landscape)` with `geometryFor(isLandscape)` — one list's pair.
-- `ResolvedLibraryLayout` with `layoutFor(list)` and `geometryFor(list, isLandscape)`.
+- `ResolvedHeaderThumbnails`, `ResolvedCollapsedDefaults`, `ResolvedLibraryChrome`, `ResolvedRowMetadata` — resolved presentation values with today's defaults (`ROUNDED`, expanded, item count shown, no song info).
+- `ResolvedLibraryLayout` with `layoutFor(list)`, `geometryFor(list, isLandscape)`, `spacingFor(list, isLandscape)`, `withSpacingStep` and the four presentation fields.
 - `resolveLibraryLayout(pages: StylePages)` — total over a decoded document; it adds no policy and
   no fallback.
 
@@ -233,20 +237,27 @@ have to be justified by device evidence and would duplicate the decoder range in
 
 `LibraryColumns.kt` maps each screen section to its list group and exposes the resolved geometry:
 
-| Surface | Group |
-|---|---|
-| Albums section, Library hub entry grid, artist detail album strip | `ALBUMS` |
-| Artists section | `ARTISTS` |
-| Genres section | `GENRES` |
-| Playlists section | `PLAYLISTS` |
-| Songs section | `SONGS` (forward-compatible only, see below) |
+| Surface | Group | Spacing consumption |
+|---|---|---|
+| Albums section, Library hub entry grid | `ALBUMS` | grid spacing |
+| Artists section | `ARTISTS` | grid spacing |
+| Genres section | `GENRES` | grid spacing |
+| Playlists section | `PLAYLISTS` | grid spacing |
+| Songs section | `SONGS` | none (D-102); forward-compatible only |
+| Album detail track list | `ALBUM_TRACKS` | row top/bottom padding; columns ignored |
+| Artist detail album strip | `ARTIST_ALBUMS` | strip horizontal gap; columns ignored |
+| Artist detail track list | `ARTIST_SONGS` | row top/bottom padding; columns ignored |
+| Genre detail track list | `GENRE_SONGS` | row top/bottom padding; columns ignored |
+| Playlist detail track list | `PLAYLIST_TRACKS` | row top/bottom padding; columns ignored |
 
 `LibrarySectionScreen` reads one `geometryFor(section, isLandscape)` value per composition and passes
 that same value both to the loading placeholder and to the `content` lambda; `CoverGridBody` takes
 the geometry as a required parameter, so no composable re-derives a column count or spacing. The hub
-and the artist album strip read the resolved Albums group. `LibrarySection.rendersGrid()` (true for
-every section except Songs) decides whether a grid placeholder is shown; there is no separate
-per-screen flag.
+reads the resolved Albums group, while the artist album strip reads its own `ARTIST_ALBUMS` group.
+`LibrarySection.rendersGrid()` (true for every section except Songs) decides whether a grid
+placeholder is shown; there is no separate per-screen flag. Accepted consequence (D-126): an
+existing custom Albums spacing no longer moves the artist strip, which now follows
+`artistAlbums.spacingDp` (default 8 dp, today's look).
 
 **No screen reads `pages` directly.** No `:feature-library` composable or route reads
 `StylePages`/`StyleDocument`; `LibraryColumnsSourceGuardTest` fails the build if a screen regains
@@ -255,9 +266,30 @@ per-screen flag.
 ### Songs is forward-compatible only
 
 `pages.songs` resolves like every other list, but the Songs section renders a `LazyColumn` that
-ignores column count (F-20), and the visible column steppers do not surface Songs (D-102). The pair
-exists so a future real song grid can consume the same shape without a schema bump; 7b adds no song
-grid.
+ignores column count (F-20), and the library editor surfaces neither a column stepper nor a spacing
+stepper for Songs (D-102). The pair exists so a future real song grid can consume the same shape
+without a schema bump; no song grid or spacing consumer is added.
+
+### Presentation options (UI spec 03, D-126)
+
+- **Header thumbnails.** Album, artist, genre and playlist detail headers read
+  `tokens.library.headerThumbnails`. `ROUNDED` uses `shapes.cover`; `SQUARE` is 0 dp; `CIRCLE` is half
+  `imagery.detailArtSize`; `HIDDEN` removes the art area and its spacer (including the genre
+  placeholder). `DetailHeader` takes the resolved style; every detail screen passes its own value.
+- **Item count.** `LibrarySectionScreen` shows the section header total only when
+  `tokens.library.chrome.showItemCount` is true. Default true preserves today's look. Detail meta
+  counts are unaffected.
+- **Artist collapsed defaults.** `collapsed.artistSongs` and `collapsed.artistAlbums` initialize the
+  temporary open/closed state of the artist page's two sections through `remember(header.id)`; the
+  state resets to the style value when the screen opens. Default false keeps both expanded. Each
+  section header has a labelled Show/Hide button with a matching content description; an open
+  section lists its content, a closed one hides the body.
+- **Row metadata.** `metadata.songInfo` (0–2 unique fields) formats plain compact values on the
+  existing secondary line of `SongEntity`-backed rows (`SongRow`, `TrackRow`): codec uppercase,
+  bitrate as `<n> kbps`, sample rate as `44.1 kHz`/`48 kHz`, file format as the uppercase extension
+  from `filePath`, year number, genres joined with `, `, play count when greater than zero,
+  last-played date via `formatPlayedAt`. Values join the artist line with ` · `; absent, blank or
+  zero values never render. Playlist `EntryRow` rows stay unchanged.
 
 ### Deliberate hub coupling (D-121)
 
@@ -267,10 +299,12 @@ tile's aspect ratio only and is not a column or spacing value.
 
 ### Evidence and scope
 
-`LibraryLayoutTest` (8 cases, both variants) pins independent portrait/landscape resolution for every
-list, the shared default until one orientation is overridden, spacing following the same pair as
-columns, the clamp bounds, and the absence of a global grid token. `LibraryColumnsTest` (6) and
-`LibraryColumnsSourceGuardTest` (3) pin the section→group mapping, the placeholder sharing one
-resolved value with the content, and the no-`pages`/no-global-grid source rule. No schema
-key/version/migration, Room, DataStore, playback or provider change; the column **steppers** are TODO
-7c and are not part of this contract. Rendered appearance stays `[UNKNOWN device]`.
+`LibraryLayoutTest` pins independent portrait/landscape resolution for every list, the shared
+default until one orientation is overridden, spacing following the same pair as columns, the clamp
+bounds, presentation resolution/defaults, and the absence of a global grid token.
+`LibraryColumnsTest` and `LibraryColumnsSourceGuardTest` pin the section→group mapping, the
+placeholder sharing one resolved value with the content, and the no-`pages`/no-global-grid source
+rule. `RowInfoFormatTest`, `HeaderThumbnailTest`, `DetailScreenRenderTest` and
+`StyleEditorRouteTest` cover metadata formatting/hiding, header geometry, item-count toggle, artist
+collapse defaults/toggle and the editor controls. No Room, DataStore, playback or provider change was
+made. Rendered appearance stays `[UNKNOWN device]`.

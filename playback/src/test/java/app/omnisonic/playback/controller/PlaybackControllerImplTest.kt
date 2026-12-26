@@ -9,6 +9,7 @@ import app.omnisonic.playback.api.player.OmniPlayerListener
 import app.omnisonic.playback.api.queue.PlaybackQueueEntry
 import app.omnisonic.playback.api.queue.QueueState
 import app.omnisonic.playback.api.queue.RepeatMode
+import app.omnisonic.playback.api.queue.ShuffleOrders
 import app.omnisonic.playback.api.renderer.PlaybackRenderer
 import app.omnisonic.playback.api.settings.NotificationAction
 import app.omnisonic.playback.api.stream.ResolvedStream
@@ -23,6 +24,7 @@ import app.omnisonic.playback.queue.QueuePersistenceCoordinator
 import app.omnisonic.playback.queue.QueuePlayerImpl
 import app.omnisonic.playback.queue.QueueSnapshotStore
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -43,8 +45,6 @@ private class FakePlayer : OmniPlayer {
     val duckLevels = mutableListOf<Float>()
     var pauseCount = 0
     var resumeCount = 0
-    var fadePauseCount = 0
-    var fadeResumeCount = 0
     var stopCount = 0
     var released = false
     var positionMs = 0L
@@ -89,14 +89,6 @@ private class FakePlayer : OmniPlayer {
 
     override fun setMono(enabled: Boolean) = Unit
     override fun setPeq(config: PeqConfig?) = Unit
-    override fun fadePause() {
-        fadePauseCount += 1
-    }
-
-    override fun fadeResume() {
-        fadeResumeCount += 1
-    }
-
     override fun applyEngineConfig(config: EngineConfig) = Unit
     override fun setStreamResolver(resolver: StreamResolver) = Unit
     override fun setListener(listener: OmniPlayerListener?) {
@@ -112,6 +104,7 @@ private class FakeFocus : AudioFocusOwner {
     var granted = true
     var requestCount = 0
     var abandonCount = 0
+    var userPauseCount = 0
     var releaseCount = 0
     var callbacks: AudioFocusHelper.Callbacks? = null
 
@@ -122,6 +115,10 @@ private class FakeFocus : AudioFocusOwner {
 
     override fun abandonFocus() {
         abandonCount += 1
+    }
+
+    override fun onUserPause() {
+        userPauseCount += 1
     }
 
     override fun release() {
@@ -184,6 +181,7 @@ private class Fixture(
 private fun TestScope.newFixture(
     engineScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
     tickIntervalMs: Long = 500L,
+    resolver: StreamResolver = FakeResolver(),
 ): Fixture {
     val scope = backgroundScope
     val bus = PlaybackEventBusImpl()
@@ -194,7 +192,7 @@ private fun TestScope.newFixture(
     val queue = QueuePlayerImpl(
         engineScope = engineScope,
         player = player,
-        streamResolver = FakeResolver(),
+        streamResolver = resolver,
         bus = bus,
     )
     val store = RecordingStore()
@@ -235,6 +233,25 @@ class PlaybackControllerImplTest {
     }
 
     @Test
+    fun `playShuffled enables shuffle and starts at the unanchored shuffle head`() = runTest {
+        val f = newFixture()
+        val entries = listOf(entry(1), entry(2), entry(3), entry(4))
+
+        f.controller.playShuffled(entries)
+        runCurrent()
+
+        val state = f.queue.state.value
+        val shuffle = checkNotNull(state.shuffle)
+        val expectedOrder = ShuffleOrders.shuffled(4, shuffle.seed, startIndex = -1)
+        assertThat(shuffle.order).isEqualTo(expectedOrder)
+        assertThat(state.playIndex).isEqualTo(0)
+        val expectedId = entries[expectedOrder.first()].queueItemId
+        assertThat(f.player.played.single().queueItemId).isEqualTo(expectedId)
+        assertThat(f.events.started().single().entry.queueItemId).isEqualTo(expectedId)
+        assertThat(f.controller.playerState.value.current?.queueItemId).isEqualTo(expectedId)
+    }
+
+    @Test
     fun `play is refused when focus is denied`() = runTest {
         val f = newFixture()
         f.focus.granted = false
@@ -256,7 +273,7 @@ class PlaybackControllerImplTest {
         f.controller.pause()
         runCurrent()
 
-        assertThat(f.player.fadePauseCount).isEqualTo(1)
+        assertThat(f.player.pauseCount).isEqualTo(1)
         val paused = f.events.paused().single()
         assertThat(paused.reason).isEqualTo(PauseReason.USER)
         assertThat(paused.entry.queueItemId).isEqualTo(1L)
@@ -270,7 +287,7 @@ class PlaybackControllerImplTest {
 
         f.controller.pause()
 
-        assertThat(f.player.fadePauseCount).isEqualTo(0)
+        assertThat(f.player.pauseCount).isEqualTo(0)
         assertThat(f.events.paused()).isEmpty()
     }
 
@@ -287,8 +304,92 @@ class PlaybackControllerImplTest {
         runCurrent()
 
         assertThat(f.focus.requestCount).isEqualTo(requestsBefore + 1)
-        assertThat(f.player.fadeResumeCount).isEqualTo(1)
+        assertThat(f.player.resumeCount).isEqualTo(1)
         assertThat(f.events.resumed().single().entry.queueItemId).isEqualTo(1L)
+    }
+
+    @Test
+    fun `resume after pause publishes the paused position, not the lagged queue snapshot`() = runTest {
+        val f = newFixture()
+        f.controller.play(listOf(entry(1, durationMs = 200_000)))
+        runCurrent()
+
+        f.player.positionMs = 12_000
+        advanceTimeBy(500)
+        runCurrent()
+        f.player.positionMs = 15_000
+        advanceTimeBy(500)
+        runCurrent()
+        assertThat(f.queue.state.value.positionMs).isEqualTo(12_000L)
+
+        f.controller.pause()
+        runCurrent()
+        assertThat(f.controller.playerState.value.positionMs).isEqualTo(15_000L)
+
+        f.controller.resume()
+        runCurrent()
+
+        assertThat(f.controller.playerState.value.positionMs).isEqualTo(15_000L)
+        assertThat(f.events.resumed().single().positionMs).isEqualTo(15_000L)
+        assertThat(f.player.played).hasSize(1)
+        assertThat(f.player.seeks).isEmpty()
+        assertThat(f.player.resumeCount).isEqualTo(1)
+
+        f.player.positionMs = 15_500
+        advanceTimeBy(500)
+        runCurrent()
+        assertThat(f.controller.playerState.value.positionMs).isEqualTo(15_500L)
+    }
+
+    @Test
+    fun `resume after an early pause publishes the live position instead of the zeroed snapshot`() = runTest {
+        val f = newFixture()
+        f.controller.play(listOf(entry(1, durationMs = 200_000)))
+        runCurrent()
+
+        f.player.positionMs = 8_000
+        advanceTimeBy(500)
+        runCurrent()
+        assertThat(f.queue.state.value.positionMs).isEqualTo(0L)
+
+        f.controller.pause()
+        runCurrent()
+
+        f.controller.resume()
+        runCurrent()
+
+        assertThat(f.controller.playerState.value.positionMs).isEqualTo(8_000L)
+        assertThat(f.events.resumed().single().positionMs).isEqualTo(8_000L)
+    }
+
+    @Test
+    fun `pause during a pending start cancels it and resume replays the entry`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val gated = object : StreamResolver {
+            override suspend fun resolve(entry: PlaybackQueueEntry): ResolvedStream {
+                gate.await()
+                return ResolvedStream(entry, "stream://qa/${entry.queueItemId}", requiresNetwork = false)
+            }
+        }
+        val f = newFixture(resolver = gated)
+        f.controller.play(listOf(entry(1)))
+        runCurrent()
+        assertThat(f.player.played).isEmpty()
+
+        f.controller.pause()
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertThat(f.focus.userPauseCount).isEqualTo(1)
+        assertThat(f.player.played).isEmpty()
+        assertThat(f.events.paused().single().reason).isEqualTo(PauseReason.USER)
+
+        f.controller.resume()
+        runCurrent()
+
+        assertThat(f.player.played.single().queueItemId).isEqualTo(1L)
+        assertThat(f.controller.playerState.value.isIdle).isFalse()
     }
 
     @Test
@@ -299,11 +400,11 @@ class PlaybackControllerImplTest {
 
         f.controller.playOrPause()
         runCurrent()
-        assertThat(f.player.fadePauseCount).isEqualTo(1)
+        assertThat(f.player.pauseCount).isEqualTo(1)
 
         f.controller.playOrPause()
         runCurrent()
-        assertThat(f.player.fadeResumeCount).isEqualTo(1)
+        assertThat(f.player.resumeCount).isEqualTo(1)
     }
 
     @Test
@@ -386,7 +487,7 @@ class PlaybackControllerImplTest {
         callbacks.onResumeAfterFocus()
         runCurrent()
 
-        assertThat(f.player.fadeResumeCount).isEqualTo(1)
+        assertThat(f.player.resumeCount).isEqualTo(1)
         assertThat(f.events.resumed().single().entry.queueItemId).isEqualTo(1L)
     }
 
@@ -475,10 +576,10 @@ class PlaybackControllerImplTest {
         runCurrent()
 
         assertThat(f.controller.onPlayWhenReady(false)).isTrue()
-        assertThat(f.player.fadePauseCount).isEqualTo(1)
+        assertThat(f.player.pauseCount).isEqualTo(1)
 
         assertThat(f.controller.onPlayWhenReady(true)).isTrue()
-        assertThat(f.player.fadeResumeCount).isEqualTo(1)
+        assertThat(f.player.resumeCount).isEqualTo(1)
     }
 
     @Test

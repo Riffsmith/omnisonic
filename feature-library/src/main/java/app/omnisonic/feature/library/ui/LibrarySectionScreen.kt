@@ -85,14 +85,16 @@ fun <T> LibrarySectionScreen(
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onBackground,
             )
-            loaded?.totalCount?.let { count ->
-                Spacer(Modifier.width(tokens.spacing.sm))
-                Text(
-                    text = NumberFormat.getIntegerInstance().format(count),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = tokens.spacing.xxs),
-                )
+            if (tokens.library.chrome.showItemCount) {
+                loaded?.totalCount?.let { count ->
+                    Spacer(Modifier.width(tokens.spacing.sm))
+                    Text(
+                        text = NumberFormat.getIntegerInstance().format(count),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = tokens.spacing.xxs),
+                    )
+                }
             }
         }
         Box(modifier = Modifier.fillMaxSize()) {
@@ -429,9 +431,9 @@ private fun SongRow(song: SongEntity, onClick: () -> Unit) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            song.displayArtist?.let { artist ->
+            songRowSubtitle(song, tokens.library.metadata.songInfo)?.let { subtitle ->
                 Text(
-                    text = artist,
+                    text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

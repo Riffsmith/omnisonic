@@ -9,7 +9,6 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
-import app.omnisonic.style.NavigationLayout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,9 +28,6 @@ object OnboardingSteps {
 }
 
 data class ShellPreferences(
-    val visibleTabs: List<MainTab>,
-    val portraitNavOverride: NavigationLayout?,
-    val landscapeNavOverride: NavigationLayout?,
     val onboardingSteps: List<String>,
     val onboardingComplete: Boolean,
     val networkLoggingEnabled: Boolean = false,
@@ -42,12 +38,13 @@ data class ShellPreferences(
      * is dismissed or ignored.
      */
     val styleOfferSeen: Boolean = false,
+    /** Editor preference: Hide Settings skips its blocking warning dialog. */
+    val hideSettingsWarningSuppressed: Boolean = false,
 )
 
 /**
- * Shell-wide user preferences (tabs, per-orientation nav overrides, onboarding
- * state). Token defaults live in `:style`; this store only holds explicit user
- * overrides, so a `null` override keeps the token value authoritative.
+ * Shell-wide user preferences (onboarding state and editor dialog
+ * suppression). Navigation composition lives in the style document, not here.
  *
  * Onboarding (D-12): the ordered [ShellPreferences.onboardingSteps] list starts
  * at [DEFAULT_ONBOARDING_STEPS]; [completeOnboardingStep] removes a finished
@@ -61,25 +58,18 @@ class ShellPreferencesStore(
         .catch { emit(emptyPreferences()) }
         .map { prefs ->
             ShellPreferences(
-                visibleTabs = MainTabSet.parse(prefs[Keys.VISIBLE_TABS]),
-                portraitNavOverride = prefs[Keys.NAV_OVERRIDE_PORTRAIT]?.let(::readNavLayout),
-                landscapeNavOverride = prefs[Keys.NAV_OVERRIDE_LANDSCAPE]?.let(::readNavLayout),
                 onboardingSteps = parseSteps(prefs[Keys.ONBOARDING_STEPS]),
                 onboardingComplete = prefs[Keys.ONBOARDING_COMPLETE] ?: false,
                 networkLoggingEnabled = prefs[Keys.NETWORK_LOGGING] ?: false,
                 styleOfferSeen = prefs[Keys.STYLE_OFFER_SEEN] ?: false,
+                hideSettingsWarningSuppressed =
+                    prefs[Keys.STYLE_EDITOR_NAVIGATION_HIDE_SETTINGS_WARNING] ?: false,
             )
         }
 
-    suspend fun setVisibleTabs(tabs: Collection<MainTab>) {
-        val sanitised = MainTabSet.parse(MainTabSet.serialize(tabs))
-        dataStore.edit { it[Keys.VISIBLE_TABS] = MainTabSet.serialize(sanitised) }
-    }
-
-    suspend fun setNavOverride(isLandscape: Boolean, layout: NavigationLayout?) {
+    suspend fun setHideSettingsWarningSuppressed(suppressed: Boolean) {
         dataStore.edit { prefs ->
-            val key = if (isLandscape) Keys.NAV_OVERRIDE_LANDSCAPE else Keys.NAV_OVERRIDE_PORTRAIT
-            if (layout == null) prefs.remove(key) else prefs[key] = layout.name
+            prefs[Keys.STYLE_EDITOR_NAVIGATION_HIDE_SETTINGS_WARNING] = suppressed
         }
     }
 
@@ -101,17 +91,13 @@ class ShellPreferencesStore(
         }
     }
 
-    private fun readNavLayout(name: String): NavigationLayout? =
-        NavigationLayout.entries.firstOrNull { it.name == name }
-
     private object Keys {
-        val VISIBLE_TABS = stringPreferencesKey("shell.tab_order")
-        val NAV_OVERRIDE_PORTRAIT = stringPreferencesKey("shell.nav_override_portrait")
-        val NAV_OVERRIDE_LANDSCAPE = stringPreferencesKey("shell.nav_override_landscape")
         val ONBOARDING_STEPS = stringPreferencesKey("shell.onboarding_steps")
         val ONBOARDING_COMPLETE = booleanPreferencesKey("shell.onboarding_complete")
         val NETWORK_LOGGING = booleanPreferencesKey("shell.network_logging")
         val STYLE_OFFER_SEEN = booleanPreferencesKey("shell.style_offer_seen")
+        val STYLE_EDITOR_NAVIGATION_HIDE_SETTINGS_WARNING =
+            booleanPreferencesKey("styleEditor.navigation.hideSettingsWarningSuppressed")
     }
 
     companion object {

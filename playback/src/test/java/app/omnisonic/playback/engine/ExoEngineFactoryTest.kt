@@ -5,7 +5,7 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import app.omnisonic.playback.api.player.EngineConfig
 import app.omnisonic.playback.api.player.OffloadMode
-import app.omnisonic.playback.audio.FadeAudioProcessor
+
 import app.omnisonic.playback.audio.MonoAudioProcessor
 import app.omnisonic.playback.audio.PeqAudioProcessor
 import app.omnisonic.playback.audio.ReplayGainAudioProcessor
@@ -27,7 +27,6 @@ class ExoEngineFactoryTest {
                 ReplayGainAudioProcessor(),
                 PeqAudioProcessor(),
                 MonoAudioProcessor(),
-                FadeAudioProcessor(),
             )
         }
         val config = EngineConfig(
@@ -63,7 +62,6 @@ class ExoEngineFactoryTest {
                 ReplayGainAudioProcessor(),
                 PeqAudioProcessor(),
                 MonoAudioProcessor(),
-                FadeAudioProcessor(),
             )
         }
         val engine = factory.create(EngineConfig(offloadMode = OffloadMode.ENABLED))

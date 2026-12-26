@@ -34,7 +34,7 @@ sealed interface StyleResetResult {
     }
 }
 
-enum class StyleSection { APP, HOME, PAGES, NOW_PLAYING }
+enum class StyleSection { APP, HOME, PAGES, NOW_PLAYING, NAVIGATION }
 
 /**
  * Merges a profile over the built-in document it derives from
@@ -79,8 +79,8 @@ object StyleMerger {
             ?: return StyleResetResult.Rejected(listOf(StyleIssue(ROOT_PATH, "base document is unrepresentable")))
         val profileTree = documentTree(profile)
             ?: return StyleResetResult.Rejected(listOf(StyleIssue(ROOT_PATH, "profile document is unrepresentable")))
-        val baseValue = lookup(baseTree, segments)?.value ?: return StyleResetResult.UnknownPath(path)
-        val spliced = replace(profileTree, segments, baseValue) ?: return StyleResetResult.UnknownPath(path)
+        val found = lookup(baseTree, segments) ?: return StyleResetResult.UnknownPath(path)
+        val spliced = replace(profileTree, segments, found.value) ?: return StyleResetResult.UnknownPath(path)
         return when (val merged = decode(spliced)) {
             is StyleMergeResult.Merged -> StyleResetResult.Reset(merged.document)
             is StyleMergeResult.Rejected -> StyleResetResult.Rejected(merged.errors)
@@ -93,6 +93,7 @@ object StyleMerger {
             StyleSection.HOME -> profile.copy(home = base.home)
             StyleSection.PAGES -> profile.copy(pages = base.pages)
             StyleSection.NOW_PLAYING -> profile.copy(nowPlaying = base.nowPlaying)
+            StyleSection.NAVIGATION -> profile.copy(navigation = base.navigation)
         }
 
     /**
@@ -104,6 +105,7 @@ object StyleMerger {
         home = base.home,
         pages = base.pages,
         nowPlaying = base.nowPlaying,
+        navigation = base.navigation,
     )
 
     private fun decode(tree: Map<String, Any?>): StyleMergeResult =

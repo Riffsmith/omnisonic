@@ -18,6 +18,40 @@ fun StyleDocument.nowPlayingSemanticIssues(): List<StyleIssue> {
     return issues.errors
 }
 
+/** Navigation reachability rules shared by decode, write and editor pre-checks. */
+fun StyleDocument.navigationSemanticIssues(): List<StyleIssue> {
+    val issues = StyleIssues()
+    issues.validateNavigationSemantics(navigation)
+    return issues.errors
+}
+
+internal const val PORTRAIT_RAIL_MESSAGE: String = "Rail is only available in landscape"
+
+internal fun StyleIssues.validateNavigationSemantics(navigation: StyleNavigation) {
+    if (navigation.type.portrait == NavigationType.NAVIGATION_RAIL) {
+        error("navigation.type.portrait", PORTRAIT_RAIL_MESSAGE)
+    }
+    if (navigation.tabs.isEmpty()) return
+    val visibleTab = navigation.tabs.filter { it.visible }.map { it.tab }.toSet()
+    if (NavTab.HOME !in visibleTab && NavTab.LIBRARY !in visibleTab) {
+        error("navigation.tabs", "at least one of HOME or LIBRARY must be visible")
+    }
+    val settingsVisible = NavTab.SETTINGS in visibleTab
+    val shortcutReachable =
+        (navigation.settingsShortcut.home && NavTab.HOME in visibleTab) ||
+            (navigation.settingsShortcut.library && NavTab.LIBRARY in visibleTab)
+    if (!settingsVisible && !shortcutReachable) {
+        error(
+            "navigation.tabs",
+            "Settings must stay reachable; keep the Settings tab visible or enable a " +
+                "Settings shortcut on a visible Home or Library screen",
+        )
+    }
+}
+
+internal const val COMPACT_TOP_BAR_MESSAGE: String =
+    "the compact player has no independent fixed top bar; edit the compact text blocks instead"
+
 internal fun StyleIssues.validateNowPlayingSemantics(nowPlaying: StyleNowPlaying) {
     validatePlayerSemantics(
         "nowPlaying.compact",
@@ -79,16 +113,13 @@ private fun StyleIssues.validatePlayerSemantics(
         }
     }
     // TODO 8a T8A-02: the compact bar is one row and has no independent fixed
-    // top bar; its TITLE/SUBTITLE blocks are its only text surface. A compact
-    // top bar that differs from the default would be persisted but invisible,
-    // so it rejects here (write/import/restore inherit via re-decode) and the
-    // editor no longer offers those slots. Expanded keeps its fixed top bar.
+    // top bar; its TITLE/SUBTITLE blocks are its only text surface. A stored
+    // custom compact top bar is dropped by the decoder (legacy migration), and
+    // an in-memory compact top bar that differs from the default rejects here
+    // so the writer and editor cannot persist an invisible value. Expanded
+    // keeps its fixed top bar.
     if (compact && topBar != null && topBar != StyleTopBar()) {
-        error(
-            stylePath(path, "topBar"),
-            "the compact player has no independent fixed top bar; " +
-                "edit the compact text blocks instead",
-        )
+        error(stylePath(path, "topBar"), COMPACT_TOP_BAR_MESSAGE)
     }
     // TODO 8a T8A-03: the compact bar has no secondary action row or art/lyrics
     // host, so QUEUE/LYRICS would persist as actions with no consumer. The

@@ -6,13 +6,14 @@ import org.junit.jupiter.api.Test
 class StyleDecoderTest {
 
     private fun document(
-        schemaVersion: String? = "1",
+        schemaVersion: String? = "4",
         id: String? = "\"style-id\"",
         name: String? = "\"Style name\"",
         app: String? = "{}",
         home: String? = "{}",
         pages: String? = "{}",
         nowPlaying: String? = "{}",
+        navigation: String? = "{}",
     ): String {
         val fields = buildList {
             schemaVersion?.let { add("\"schemaVersion\":$it") }
@@ -22,6 +23,7 @@ class StyleDecoderTest {
             home?.let { add("\"home\":$it") }
             pages?.let { add("\"pages\":$it") }
             nowPlaying?.let { add("\"nowPlaying\":$it") }
+            navigation?.let { add("\"navigation\":$it") }
         }
         return fields.joinToString(separator = ",", prefix = "{", postfix = "}")
     }
@@ -51,7 +53,7 @@ class StyleDecoderTest {
     fun `a full document decodes every section`() {
         val json = """
             {
-              "schemaVersion": 1,
+              "schemaVersion": 4,
               "id": "style-full",
               "name": "Full style",
               "app": {
@@ -88,7 +90,36 @@ class StyleDecoderTest {
                 "albums": {
                   "columns": {"portrait": 2, "landscape": 4},
                   "spacingDp": {"portrait": 4, "landscape": 12}
-                }
+                },
+                "albumTracks": {
+                  "columns": {"portrait": 1, "landscape": 2},
+                  "spacingDp": {"portrait": 5, "landscape": 6}
+                },
+                "artistAlbums": {
+                  "columns": {"portrait": 2, "landscape": 3},
+                  "spacingDp": {"portrait": 7, "landscape": 8.5}
+                },
+                "artistSongs": {
+                  "columns": {"portrait": 3, "landscape": 4},
+                  "spacingDp": {"portrait": 9, "landscape": 10}
+                },
+                "genreSongs": {
+                  "columns": {"portrait": 4, "landscape": 5},
+                  "spacingDp": {"portrait": 11, "landscape": 12}
+                },
+                "playlistTracks": {
+                  "columns": {"portrait": 5, "landscape": 6},
+                  "spacingDp": {"portrait": 13, "landscape": 14}
+                },
+                "headerThumbnails": {
+                  "album": "SQUARE",
+                  "artist": "CIRCLE",
+                  "genre": "HIDDEN",
+                  "playlist": "ROUNDED"
+                },
+                "collapsed": {"artistAlbums": true, "artistSongs": false},
+                "chrome": {"showItemCount": false},
+                "metadata": {"songInfo": ["CODEC", "LAST_PLAYED"]}
               },
               "nowPlaying": {
                 "compact": {
@@ -126,6 +157,21 @@ class StyleDecoderTest {
                     {"kind": "GRADIENT_MESH", "intensity": 0.5}
                   ]
                 }
+              },
+              "navigation": {
+                "tabs": [
+                  {"tab": "LIBRARY"},
+                  {"tab": "HOME", "visible": false},
+                  {"tab": "SEARCH", "visible": false},
+                  {"tab": "SETTINGS", "visible": false}
+                ],
+                "type": {"portrait": "BOTTOM_BAR", "landscape": "NAVIGATION_RAIL"},
+                "inverted": true,
+                "transparency": 0.5,
+                "floatingBar": {"enabled": true, "fullWidth": true, "horizontalPaddingDp": 24},
+                "statusBar": {"enabled": true, "transparency": 0.25},
+                "navigationBar": {"enabled": false, "transparency": 1},
+                "settingsShortcut": {"home": true, "library": true}
               }
             }
         """.trimIndent()
@@ -168,6 +214,35 @@ class StyleDecoderTest {
                     columns = OrientationPair(portrait = 2, landscape = 4),
                     spacingDp = OrientationPair(portrait = 4f, landscape = 12f),
                 ),
+                albumTracks = StyleListLayout(
+                    columns = OrientationPair(portrait = 1, landscape = 2),
+                    spacingDp = OrientationPair(portrait = 5f, landscape = 6f),
+                ),
+                artistAlbums = StyleListLayout(
+                    columns = OrientationPair(portrait = 2, landscape = 3),
+                    spacingDp = OrientationPair(portrait = 7f, landscape = 8.5f),
+                ),
+                artistSongs = StyleListLayout(
+                    columns = OrientationPair(portrait = 3, landscape = 4),
+                    spacingDp = OrientationPair(portrait = 9f, landscape = 10f),
+                ),
+                genreSongs = StyleListLayout(
+                    columns = OrientationPair(portrait = 4, landscape = 5),
+                    spacingDp = OrientationPair(portrait = 11f, landscape = 12f),
+                ),
+                playlistTracks = StyleListLayout(
+                    columns = OrientationPair(portrait = 5, landscape = 6),
+                    spacingDp = OrientationPair(portrait = 13f, landscape = 14f),
+                ),
+                headerThumbnails = StyleHeaderThumbnails(
+                    album = HeaderThumbnailStyle.SQUARE,
+                    artist = HeaderThumbnailStyle.CIRCLE,
+                    genre = HeaderThumbnailStyle.HIDDEN,
+                    playlist = HeaderThumbnailStyle.ROUNDED,
+                ),
+                collapsed = StyleCollapsedDefaults(artistAlbums = true, artistSongs = false),
+                chrome = StyleLibraryChrome(showItemCount = false),
+                metadata = StyleRowMetadata(songInfo = listOf(RowInfoField.CODEC, RowInfoField.LAST_PLAYED)),
             ),
             nowPlaying = StyleNowPlaying(
                 compact = StyleCompactPlayer(
@@ -242,6 +317,24 @@ class StyleDecoderTest {
                     ),
                 ),
             ),
+            navigation = StyleNavigation(
+                tabs = listOf(
+                    StyleTabEntry(NavTab.LIBRARY),
+                    StyleTabEntry(NavTab.HOME, visible = false),
+                    StyleTabEntry(NavTab.SEARCH, visible = false),
+                    StyleTabEntry(NavTab.SETTINGS, visible = false),
+                ),
+                type = OrientationPair(
+                    portrait = NavigationType.BOTTOM_BAR,
+                    landscape = NavigationType.NAVIGATION_RAIL,
+                ),
+                inverted = true,
+                transparency = 0.5f,
+                floatingBar = StyleFloatingBar(enabled = true, fullWidth = true, horizontalPaddingDp = 24f),
+                statusBar = StyleSystemBarProtection(enabled = true, transparency = 0.25f),
+                navigationBar = StyleSystemBarProtection(enabled = false, transparency = 1f),
+                settingsShortcut = StyleSettingsShortcut(home = true, library = true),
+            ),
         )
 
         val decoded = accepted(json)
@@ -253,7 +346,7 @@ class StyleDecoderTest {
     @Test
     fun `unknown keys at every depth warn with their path and the parse still succeeds`() {
         val rootWithExtraKey = """
-            {"schemaVersion":1,"id":"style-id","name":"Style name","app":{},"home":{},"pages":{},"nowPlaying":{},"tokens":{}}
+            {"schemaVersion":4,"id":"style-id","name":"Style name","app":{},"home":{},"pages":{},"nowPlaying":{},"navigation":{},"tokens":{}}
         """.trimIndent()
         val cases = listOf(
             rootWithExtraKey to "tokens",
@@ -389,7 +482,7 @@ class StyleDecoderTest {
 
     @Test
     fun `malformed JSON is rejected at the root path`() {
-        val rejected = rejected("""{"schemaVersion":1,"id":}""")
+        val rejected = rejected("""{"schemaVersion":4,"id":}""")
 
         assertThat(rejected.firstMessage).startsWith("\$: malformed JSON")
     }

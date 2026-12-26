@@ -248,7 +248,7 @@ class ForegroundDownloadRuntimeTest {
     @Test
     fun `wifi only blocking keeps rows pending and resumes on connectivity`() = runTest {
         seed("wifi-row")
-        network.state = NetworkState(connected = true, wifi = false)
+        network.state = NetworkState(connected = true, wifi = false, metered = true)
         val runtime = runtime(StandardTestDispatcher(testScheduler))
 
         runtime.serviceStarted { }
@@ -261,6 +261,34 @@ class ForegroundDownloadRuntimeTest {
         handlers.onTransfer = { DownloadTransferResult.Completed("done", 1) }
         connectivity.emit()
         pumpUntil { row("wifi-row") == null }
+    }
+
+    @Test
+    fun `wifi only allows an unmetered non wifi connection`() = runTest {
+        seed("ethernet-row")
+        network.state = NetworkState(connected = true, wifi = false, metered = false)
+        handlers.onTransfer = { DownloadTransferResult.Completed("done", 1) }
+        val runtime = runtime(StandardTestDispatcher(testScheduler))
+
+        runtime.serviceStarted { }
+        pumpUntil { row("ethernet-row") == null }
+        assertThat(handlers.claims).hasSize(1)
+        assertThat(notifications.states.any { it.blocked == DownloadRunBlock.WIFI_REQUIRED }).isFalse()
+    }
+
+    @Test
+    fun `a storage probe failure blocks claims without killing the session`() = runTest {
+        seed("probe-row")
+        val runtime = runtime(
+            StandardTestDispatcher(testScheduler),
+            spaceProbe = { throw IllegalStateException("probe failed") },
+        )
+
+        runtime.serviceStarted { }
+        pumpUntil { notifications.states.any { it.blocked == DownloadRunBlock.STORAGE_UNAVAILABLE } }
+        assertThat(handlers.claims).isEmpty()
+        assertThat(row("probe-row")!!.status).isEqualTo(DownloadStatus.PENDING.name)
+        assertThat(row("probe-row")!!.errorCount).isEqualTo(0)
     }
 
     @Test
@@ -645,11 +673,12 @@ class ForegroundDownloadRuntimeTest {
         dispatcher: TestDispatcher,
         providerGate: ProviderRunGate = ProviderRunGate { gateStatus },
         additionalRoots: List<OfflineRoot> = emptyList(),
+        spaceProbe: ((File) -> Long)? = null,
     ): ForegroundDownloadRuntime {
         val storage = OfflineStorage(
             roots = OfflineRootSource { listOf(OfflineRoot("test-root", root)) + additionalRoots },
             settings = settings,
-            usableSpace = { freeBytes },
+            usableSpace = spaceProbe ?: { freeBytes },
             writableProbe = { true },
             ioDispatcher = dispatcher,
         )

@@ -31,6 +31,7 @@ private class RecordingQueuePlayer(initial: QueueState = QueueState()) : QueuePl
         startEntriesIndex: Int,
         sourceType: String?,
         sourceData: String?,
+        startShuffled: Boolean,
     ) = Unit
 
     override fun append(entries: List<PlaybackQueueEntry>, sourceType: String?, sourceData: String?) = Unit

@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test
 class StylePlayerActionsTest {
 
     private fun document(buttons: String): String =
-        """{"schemaVersion":1,"id":"style-id","name":"Style name","app":{},"home":{},"pages":{},"nowPlaying":{"compact":{"buttons":[$buttons]}}}"""
+        """{"schemaVersion":4,"id":"style-id","name":"Style name","app":{},"home":{},"pages":{},"nowPlaying":{"compact":{"buttons":[$buttons]}},"navigation":{}}"""
 
     private fun rejected(json: String): StyleDecodeResult.Rejected =
         StyleDecoder.decode(json) as StyleDecodeResult.Rejected

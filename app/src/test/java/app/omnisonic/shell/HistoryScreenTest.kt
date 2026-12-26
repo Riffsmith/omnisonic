@@ -272,8 +272,6 @@ class HistoryScreenTest {
                         startRoute = ShellRoutes.HOME,
                         onboardingComplete = true,
                         hasProvider = true,
-                        portraitNavOverride = null,
-                        landscapeNavOverride = null,
                     ),
                     settingsViewModel = settingsViewModel,
                     historySettingsViewModel = testHistorySettingsViewModel(),

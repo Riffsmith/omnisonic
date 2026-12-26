@@ -627,4 +627,88 @@ class StyleEditorNowPlayingViewModelTest {
                 .isEqualTo(observed.hiddenBlocks.map { it.kind })
             assertThat(state.pending).isFalse()
         }
+
+    @Test
+    fun `remaining time toggles and resets only the selected expanded surface`(): Unit = runTest {
+        val graph = graph()
+        loaded(graph)
+        graph.viewModel.selectNowPlayingSurface(StyleEditorPlayerSurface.EXPANDED_PORTRAIT)
+        val before = settled(graph) { it.surface == StyleEditorPlayerSurface.EXPANDED_PORTRAIT }
+        assertThat(before.showRemainingTime).isTrue()
+        assertThat(before.canResetShowRemainingTime).isFalse()
+        val writesBefore = graph.writes.count
+
+        graph.viewModel.setShowRemainingTime(false)
+
+        val off = settled(graph) {
+            !it.showRemainingTime && !it.pending
+        }
+        assertThat(off.failure).isNull()
+        val storedOff = stored(graph, "mid")
+        assertThat(storedOff.nowPlaying.expanded.portrait.progress.showRemainingTime).isFalse()
+        assertThat(storedOff.nowPlaying.expanded.landscape.progress.showRemainingTime).isTrue()
+        assertThat(storedOff.nowPlaying.compact.progress.showRemainingTime).isFalse()
+        assertThat(off.canResetShowRemainingTime).isTrue()
+        assertThat(graph.writes.count).isEqualTo(writesBefore + 1)
+
+        graph.viewModel.resetShowRemainingTime()
+
+        val restored = settled(graph) { it.showRemainingTime && !it.pending }
+        assertThat(restored.failure).isNull()
+        assertThat(restored.canResetShowRemainingTime).isFalse()
+        assertThat(stored(graph, "mid").nowPlaying.expanded.portrait.progress.showRemainingTime).isTrue()
+        assertThat(stored(graph, "mid").nowPlaying.expanded.landscape.progress.showRemainingTime).isTrue()
+        assertThat(graph.writes.count).isEqualTo(writesBefore + 2)
+    }
+
+    @Test
+    fun `compact never offers remaining time and the forced command writes nothing`(): Unit = runTest {
+        val graph = graph()
+        val state = loaded(graph)
+        assertThat(state.surface).isEqualTo(StyleEditorPlayerSurface.COMPACT)
+        assertThat(state.canResetShowRemainingTime).isFalse()
+        val writesBefore = graph.writes.count
+
+        graph.viewModel.setShowRemainingTime(true)
+
+        val after = withTimeout(5_000) {
+            graph.viewModel.nowPlayingState.first { !it.pending }
+        }
+        assertThat(after.failure).isNull()
+        assertThat(graph.writes.count).isEqualTo(writesBefore)
+        assertThat(stored(graph, "mid").nowPlaying.compact.progress.showRemainingTime).isFalse()
+    }
+
+    @Test
+    fun `a remaining time write is stale after an external edit between observation and click`(): Unit =
+        runTest {
+            val graph = graph()
+            loaded(graph)
+            graph.viewModel.selectNowPlayingSurface(StyleEditorPlayerSurface.EXPANDED_PORTRAIT)
+            val observed = settled(graph) {
+                it.surface == StyleEditorPlayerSurface.EXPANDED_PORTRAIT
+            }
+            assertThat(observed.showRemainingTime).isTrue()
+            val external = midDocument.copy(
+                nowPlaying = midDocument.nowPlaying.copy(
+                    compact = midDocument.nowPlaying.compact.copy(
+                        buttons = midDocument.nowPlaying.compact.buttons.reversed(),
+                    ),
+                ),
+            )
+            val externalText = text(external)
+            val file = File(stylesDir(), "mid.json")
+            file.writeText(externalText, Charsets.UTF_8)
+            val writesBefore = graph.writes.count
+
+            graph.viewModel.setShowRemainingTime(false)
+
+            val state = withTimeout(5_000) {
+                graph.viewModel.nowPlayingState.first { !it.pending && it.failure != null }
+            }
+            assertThat(state.failure?.kind).isEqualTo(StyleEditorCommandKind.SET_SHOW_REMAINING_TIME)
+            assertThat(state.failure?.message).contains("style changed")
+            assertThat(file.readText(Charsets.UTF_8)).isEqualTo(externalText)
+            assertThat(graph.writes.count).isEqualTo(writesBefore)
+        }
 }

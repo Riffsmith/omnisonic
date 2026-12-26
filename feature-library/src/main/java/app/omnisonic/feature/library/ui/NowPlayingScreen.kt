@@ -82,6 +82,7 @@ import app.omnisonic.feature.library.nowplaying.LyricsUiState
 import app.omnisonic.feature.library.nowplaying.NowPlayingPane
 import app.omnisonic.feature.library.nowplaying.NowPlayingUiState
 import app.omnisonic.feature.library.nowplaying.NowPlayingViewModel
+import app.omnisonic.feature.library.nowplaying.DEFAULT_SEEK_STEP_MS
 import app.omnisonic.feature.library.nowplaying.PlayerActionCommands
 import app.omnisonic.feature.library.player.PlayerSheetVelocity
 import app.omnisonic.playback.api.queue.RepeatMode
@@ -123,14 +124,19 @@ fun NowPlayingRoute(
     val pane by viewModel.pane.collectAsStateWithLifecycle()
     val lyrics by viewModel.lyrics.collectAsStateWithLifecycle()
     val albumTitle by viewModel.albumTitle.collectAsStateWithLifecycle()
-    val commands = remember(viewModel, onOpenQueue) {
+    val tokens = OmnisonicTheme.tokens
+    val seek = tokens.nowPlaying.compact.compactChrome?.seek
+    val seekBackMs = seek?.backMs ?: DEFAULT_SEEK_STEP_MS
+    val seekForwardMs = seek?.forwardMs ?: DEFAULT_SEEK_STEP_MS
+    val commands = remember(viewModel, onOpenQueue, seekBackMs, seekForwardMs) {
         PlayerActionCommands(
             viewModel = viewModel,
             openQueue = onOpenQueue,
             openLyrics = viewModel::togglePane,
+            seekBackMs = seekBackMs,
+            seekForwardMs = seekForwardMs,
         )
     }
-    val tokens = OmnisonicTheme.tokens
     val isLandscape =
         LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val player = if (isLandscape) {
@@ -215,7 +221,18 @@ fun NowPlayingScreen(
     onTogglePane: () -> Unit = {},
     lyrics: LyricsUiState = LyricsUiState(),
     albumTitle: String? = null,
-    onAction: (PlayerAction) -> Unit = { action ->
+    onAction: ((PlayerAction) -> Unit)? = null,
+    backdropArtSource: BackdropArtSource = CoilBackdropArtSource,
+    backdropArtDispatcher: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.IO,
+    // D-120: the host is edge-to-edge so the backdrop paints to every window
+    // edge. Interactive content keeps the safe-drawing inset itself, in both hosts.
+    contentInsets: WindowInsets = WindowInsets.safeDrawing,
+) {
+    val tokens = OmnisonicTheme.tokens
+    val seek = tokens.nowPlaying.compact.compactChrome?.seek
+    val seekBackMs = seek?.backMs ?: DEFAULT_SEEK_STEP_MS
+    val seekForwardMs = seek?.forwardMs ?: DEFAULT_SEEK_STEP_MS
+    val dispatchAction: (PlayerAction) -> Unit = onAction ?: { action ->
         previewPlayerAction(
             action = action,
             state = state,
@@ -227,15 +244,10 @@ fun NowPlayingScreen(
             onCycleRepeat = onCycleRepeat,
             onOpenQueue = onOpenQueue,
             onTogglePane = onTogglePane,
+            seekBackMs = seekBackMs,
+            seekForwardMs = seekForwardMs,
         )
-    },
-    backdropArtSource: BackdropArtSource = CoilBackdropArtSource,
-    backdropArtDispatcher: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.IO,
-    // D-120: the host is edge-to-edge so the backdrop paints to every window
-    // edge. Interactive content keeps the safe-drawing inset itself, in both hosts.
-    contentInsets: WindowInsets = WindowInsets.safeDrawing,
-) {
-    val tokens = OmnisonicTheme.tokens
+    }
     val isLandscape =
         LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val player = if (isLandscape) {
@@ -349,7 +361,7 @@ fun NowPlayingScreen(
 
                             NowPlayingBlockKind.CONTROLS -> NowPlayingButtonSlots(
                                 buttons = model.buttons,
-                                onAction = onAction,
+                                onAction = dispatchAction,
                                 isPlaying = state.isPlaying,
                                 shuffleEnabled = state.shuffleEnabled,
                                 repeatMode = state.repeatMode,
@@ -358,6 +370,8 @@ fun NowPlayingScreen(
                                     .padding(vertical = tokens.spacing.sm),
                                 overflowActions = model.overflowActions,
                                 horizontalArrangement = Arrangement.SpaceEvenly,
+                                seekBackSeconds = (seekBackMs / 1000L).toInt(),
+                                seekForwardSeconds = (seekForwardMs / 1000L).toInt(),
                             )
 
                             else -> Unit
@@ -367,7 +381,7 @@ fun NowPlayingScreen(
                         SecondaryRow(
                             actions = model.secondaryActions,
                             pane = model.effectivePane,
-                            onAction = onAction,
+                            onAction = dispatchAction,
                         )
                     }
                 }
@@ -916,6 +930,8 @@ private fun previewPlayerAction(
     onCycleRepeat: () -> Unit,
     onOpenQueue: () -> Unit,
     onTogglePane: () -> Unit,
+    seekBackMs: Long,
+    seekForwardMs: Long,
 ) {
     when (action) {
         PlayerAction.NONE -> Unit
@@ -924,8 +940,8 @@ private fun previewPlayerAction(
         PlayerAction.NEXT -> onNext()
         PlayerAction.SHUFFLE -> onToggleShuffle()
         PlayerAction.REPEAT -> onCycleRepeat()
-        PlayerAction.SEEK_BACK_10 -> onSeek((state.positionMs - 10_000L).coerceAtLeast(0L))
-        PlayerAction.SEEK_FORWARD_10 -> onSeek(state.positionMs + 10_000L)
+        PlayerAction.SEEK_BACK_10 -> onSeek((state.positionMs - seekBackMs).coerceAtLeast(0L))
+        PlayerAction.SEEK_FORWARD_10 -> onSeek(state.positionMs + seekForwardMs)
         PlayerAction.OPEN_QUEUE -> onOpenQueue()
         PlayerAction.OPEN_LYRICS -> onTogglePane()
         PlayerAction.STOP -> error(

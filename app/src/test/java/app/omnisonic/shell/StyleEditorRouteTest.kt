@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
@@ -32,6 +33,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -53,24 +55,32 @@ import app.omnisonic.feature.settings.styleeditor.StyleEditorBackgroundPreset
 import app.omnisonic.feature.settings.styleeditor.StyleEditorFontRole
 import app.omnisonic.feature.settings.styleeditor.StyleEditorHubScreen
 import app.omnisonic.feature.settings.styleeditor.StyleEditorHubState
+import app.omnisonic.feature.settings.styleeditor.StyleEditorPlayerSurface
 import app.omnisonic.feature.settings.styleeditor.StyleEditorViewModel
 import app.omnisonic.core.data.style.FileStyleDerivationStore
 import app.omnisonic.core.data.style.StyleExportResult
 import app.omnisonic.core.data.style.StyleReadResult
 import app.omnisonic.core.data.style.StyleRepository
+import app.omnisonic.core.model.style.HeaderThumbnailStyle
 import app.omnisonic.core.model.style.HomeSection
 import app.omnisonic.core.model.style.NowPlayingBlock
+import app.omnisonic.core.model.style.NavTab
 import app.omnisonic.core.model.style.NowPlayingBlockKind
 import app.omnisonic.core.model.style.OrientationPair
 import app.omnisonic.core.model.style.PlayerAction
+import app.omnisonic.core.model.style.RowInfoField
 import app.omnisonic.core.model.style.StyleCompactPlayer
 import app.omnisonic.core.model.style.StyleControlButton
 import app.omnisonic.core.model.style.StyleDocument
 import app.omnisonic.core.model.style.StyleExpandedPlayer
+import app.omnisonic.core.model.style.StyleNavigation
 import app.omnisonic.core.model.style.StyleNowPlaying
+import app.omnisonic.core.model.style.StyleSystemBarProtection
+import app.omnisonic.core.model.style.StyleTabEntry
 import app.omnisonic.core.model.style.StyleWriteResult
 import app.omnisonic.core.model.style.StyleWriter
 import app.omnisonic.style.ObservableStyleTokenSource
+import app.omnisonic.style.ProfileStyleTokenSource
 import app.omnisonic.style.LibraryList
 import app.omnisonic.style.OmnisonicTheme
 import app.omnisonic.style.StyleFontFamily
@@ -81,6 +91,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Rule
@@ -98,8 +109,6 @@ private fun fixedShellState(
     startRoute = startRoute,
     onboardingComplete = startRoute == OnboardingGate.HOME_ROUTE,
     hasProvider = hasProvider,
-    portraitNavOverride = null,
-    landscapeNavOverride = null,
     styleOfferVisible = styleOfferVisible,
 )
 
@@ -185,7 +194,7 @@ private fun ComposeContentTestRule.orderedTexts(): List<String> {
 
 /**
  * TODO 5a on a real graph: the Settings row opens the hub, the hub lists the
- * seven areas in order as labelled buttons, the active name and preview follow
+ * eight areas in order as labelled buttons, the active name and preview follow
  * the store, back returns to Settings unchanged, the Home/Library previews use
  * the dedicated non-destructive routes, and the Now Playing preview opens the
  * hosted sheet over the editor route (D-100/D-109/D-114).
@@ -290,6 +299,7 @@ class StyleEditorRouteTest {
             "Open Appearance",
             "Open Home",
             "Open Library",
+            "Open Navigation",
             "Open Now playing",
             "Open Import/export",
             "Open Advanced",
@@ -302,7 +312,7 @@ class StyleEditorRouteTest {
         val nav = setContent(editor)
         openEditor()
 
-        composeRule.onNode(areaRow("Appearance")).performClick()
+        composeRule.onNode(areaRow("Appearance")).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         assertThat(nav.currentDestination?.route).isEqualTo(ShellRoutes.STYLE_EDITOR_AREA)
@@ -357,7 +367,7 @@ class StyleEditorRouteTest {
         val editor = testStyleEditorViewModel("appearance-write")
         setContent(editor)
         openEditor()
-        composeRule.onNode(areaRow("Appearance")).performClick()
+        composeRule.onNode(areaRow("Appearance")).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         val titleLabel = appContext().getString(R.string.style_editor_appearance_font_title)
@@ -394,7 +404,7 @@ class StyleEditorRouteTest {
     fun appearancePreviewShowsTheRealTypeRolesAndBackdrop() {
         setContent()
         openEditor()
-        composeRule.onNode(areaRow("Appearance")).performClick()
+        composeRule.onNode(areaRow("Appearance")).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Live preview").assertExists()
@@ -409,7 +419,7 @@ class StyleEditorRouteTest {
         val editor = testStyleEditorGraph("corner-slider")
         setContent(editor.viewModel to editor.store)
         openEditor()
-        composeRule.onNode(areaRow("Appearance")).performClick()
+        composeRule.onNode(areaRow("Appearance")).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         val slider = appContext().getString(R.string.style_editor_appearance_corner_scale)
@@ -460,7 +470,7 @@ class StyleEditorRouteTest {
             },
         )
         openEditor()
-        composeRule.onNode(areaRow("Appearance")).performClick()
+        composeRule.onNode(areaRow("Appearance")).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         val roles = listOf(
@@ -534,7 +544,7 @@ class StyleEditorRouteTest {
         val nav = setContent()
         openEditor()
 
-        composeRule.onNode(areaRow("Home")).performClick()
+        composeRule.onNode(areaRow("Home")).performScrollTo().performClick()
         composeRule.waitForIdle()
         assertThat(nav.currentDestination?.route).isEqualTo(ShellRoutes.STYLE_EDITOR_AREA)
         assertThat(currentArea(nav)).isEqualTo("home")
@@ -557,9 +567,9 @@ class StyleEditorRouteTest {
         composeRule.waitForIdle()
         openEditor()
 
-        composeRule.onNode(areaRow("Home")).performClick()
+        composeRule.onNode(areaRow("Home")).performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("View on Home").performClick()
+        composeRule.onNodeWithText("View on Home").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         assertThat(nav.currentDestination?.route).isEqualTo(ShellRoutes.STYLE_EDITOR_PREVIEW)
@@ -586,7 +596,7 @@ class StyleEditorRouteTest {
         val nav = setContent()
         openEditor()
 
-        composeRule.onNode(areaRow("Library")).performClick()
+        composeRule.onNode(areaRow("Library")).performScrollTo().performClick()
         composeRule.waitForIdle()
         // TODO 7c gives the Library area its column steppers above the preview
         // action, so the button is below the fold on a phone-sized screen.
@@ -610,7 +620,7 @@ class StyleEditorRouteTest {
         setContent()
         openEditor()
 
-        composeRule.onNode(areaRow("Now playing")).performClick()
+        composeRule.onNode(areaRow("Now playing")).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText(appContext().getString(R.string.style_editor_background_title))
@@ -640,13 +650,15 @@ class StyleEditorRouteTest {
     fun nowPlayingAreaShowsTheLayoutEditorWithEachBlockRowOnce() {
         setContent()
         openEditor()
-        composeRule.onNode(areaRow("Now playing")).performClick()
+        composeRule.onNode(areaRow("Now playing")).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText(
             appContext().getString(R.string.style_editor_now_playing_title),
         ).assertExists()
-        composeRule.onNodeWithContentDescription("Player: Compact").assertExists()
+        composeRule.onNodeWithText(
+            appContext().getString(R.string.style_editor_now_playing_surface_compact),
+        ).assertExists()
         listOf("Artwork", "Controls", "Progress").forEach { block ->
             composeRule.onAllNodesWithText(block).assertCountEquals(1)
         }
@@ -675,6 +687,86 @@ class StyleEditorRouteTest {
         composeRule.onNodeWithText(appContext().getString(R.string.style_editor_background_title))
             .assertExists()
         composeRule.onNodeWithText("View in Now playing").assertExists()
+    }
+
+    @Test
+    fun compactPlayerCardOffersEveryTierAControlOnlyOnTheCompactSurface() {
+        setContent()
+        openEditor()
+        composeRule.onNode(areaRow("Now playing")).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(appContext().getString(R.string.style_editor_compact_title))
+            .assertExists()
+        listOf(
+            appContext().getString(R.string.style_editor_compact_choice_a11y, "Size", "Small"),
+            appContext().getString(R.string.style_editor_compact_choice_a11y, "Size", "Large"),
+            appContext().getString(R.string.style_editor_compact_choice_a11y, "Thumbnail shape", "Circle"),
+            appContext().getString(R.string.style_editor_compact_choice_a11y, "Thumbnail rotation", "Fast"),
+            appContext().getString(R.string.style_editor_compact_choice_a11y, "Control button colour", "Primary"),
+            appContext().getString(R.string.style_editor_compact_choice_a11y, "Progress colour", "No override"),
+            appContext().getString(R.string.style_editor_compact_left_handed),
+        ).forEach { description ->
+            composeRule.onNodeWithContentDescription(description).assertExists()
+        }
+        composeRule.onNodeWithContentDescription(
+            appContext().getString(R.string.style_editor_compact_increase_a11y, "Back seek amount"),
+        ).assertExists()
+        composeRule.onNodeWithContentDescription(
+            appContext().getString(R.string.style_editor_compact_color_hex_a11y, "Control button colour"),
+        ).assertExists()
+
+        composeRule.onNodeWithText(
+            appContext().getString(R.string.style_editor_now_playing_surface_portrait),
+        ).performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(appContext().getString(R.string.style_editor_compact_title))
+            .assertCountEquals(0)
+    }
+
+    @Test
+    fun compactPlayerCardShowsUnsupportedControlsDisabledWithExplanations() {
+        setContent()
+        openEditor()
+        composeRule.onNode(areaRow("Now playing")).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        listOf(
+            R.string.style_editor_compact_colors_title to "Colours and effects",
+            R.string.style_editor_compact_seek_title to "Gestures and seeking",
+            R.string.style_editor_compact_floating_title to "Floating mode",
+        ).forEach { (id, expected) ->
+            assertThat(appContext().getString(id)).isEqualTo(expected)
+            composeRule.onNodeWithText(expected).assertExists()
+        }
+        listOf(
+            R.string.style_editor_compact_floating,
+            R.string.style_editor_compact_floating_protection,
+            R.string.style_editor_compact_floating_shadow,
+            R.string.style_editor_compact_thumbnail_prefer_animated,
+            R.string.style_editor_compact_adaptive_color,
+            R.string.style_editor_compact_progress_buffer,
+            R.string.style_editor_compact_swipe_to_skip,
+        ).forEach { label ->
+            composeRule.onNodeWithContentDescription(appContext().getString(label))
+                .assertIsNotEnabled()
+        }
+        listOf(
+            R.string.style_editor_compact_floating_unavailable,
+            R.string.style_editor_compact_thumbnail_animated_unavailable,
+            R.string.style_editor_compact_adaptive_unavailable,
+            R.string.style_editor_compact_progress_buffer_unavailable,
+            R.string.style_editor_compact_swipe_unavailable,
+        ).forEach { explanation ->
+            composeRule.onNodeWithText(appContext().getString(explanation)).assertExists()
+        }
+        composeRule.onNodeWithContentDescription(
+            appContext().getString(
+                R.string.style_editor_compact_choice_a11y,
+                appContext().getString(R.string.style_editor_compact_thumbnail_rotation),
+                "Fast",
+            ),
+        ).assertIsEnabled()
     }
 
     @Test
@@ -754,7 +846,7 @@ class StyleEditorRouteTest {
         openEditor()
         composeRule.runOnUiThread { sheet.viewportPx = 1_000f }
 
-        composeRule.onNode(areaRow("Now playing")).performClick()
+        composeRule.onNode(areaRow("Now playing")).performScrollTo().performClick()
         composeRule.waitForIdle()
         assertThat(nav.currentDestination?.route).isEqualTo(ShellRoutes.STYLE_EDITOR_AREA)
         assertThat(currentArea(nav)).isEqualTo("nowPlaying")
@@ -835,7 +927,7 @@ class StyleEditorRouteTest {
         val nav = setContent(editor)
         openEditor()
 
-        composeRule.onNode(areaRow("Appearance")).performClick()
+        composeRule.onNode(areaRow("Appearance")).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription(
             appContext().getString(R.string.style_editor_appearance_corner_scale),
@@ -865,7 +957,7 @@ class StyleEditorRouteTest {
         val nav = setContent(editor.viewModel to editor.store)
         openEditor()
 
-        composeRule.onNode(areaRow("Styles")).performClick()
+        composeRule.onNode(areaRow("Styles")).performScrollTo().performClick()
         composeRule.waitForIdle()
         assertThat(nav.currentDestination?.route).isEqualTo(ShellRoutes.STYLE_EDITOR_AREA)
         assertThat(currentArea(nav)).isEqualTo("styles")
@@ -892,7 +984,7 @@ class StyleEditorRouteTest {
         setContent(editor.viewModel to editor.store)
         openEditor()
 
-        composeRule.onNode(areaRow("Styles")).performClick()
+        composeRule.onNode(areaRow("Styles")).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.runOnIdle { runBlocking { editor.store.switch("builtin-large-cover") } }
         composeRule.waitForIdle()
@@ -910,7 +1002,7 @@ class StyleEditorRouteTest {
         setContent(editor.viewModel to editor.store)
         openEditor()
 
-        composeRule.onNode(areaRow("Styles")).performClick()
+        composeRule.onNode(areaRow("Styles")).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         composeRule.onAllNodes(duplicateAction()).assertCountEquals(8)
@@ -937,7 +1029,7 @@ class StyleEditorRouteTest {
         editor.repository.write(StyleDocument(id = "mine", name = "Mine"))
         setContent(editor.viewModel to editor.store)
         openEditor()
-        composeRule.onNode(areaRow("Styles")).performClick()
+        composeRule.onNode(areaRow("Styles")).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithContentDescription("Delete Mine")
@@ -972,7 +1064,7 @@ class StyleEditorRouteTest {
         editor.repository.write(StyleDocument(id = "mine", name = "Mine"))
         setContent(editor.viewModel to editor.store)
         openEditor()
-        composeRule.onNode(areaRow("Styles")).performClick()
+        composeRule.onNode(areaRow("Styles")).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Needs attention").assertExists()
@@ -999,7 +1091,7 @@ class StyleEditorRouteTest {
         val editor = testStyleEditorGraph("duplicateui")
         setContent(editor.viewModel to editor.store)
         openEditor()
-        composeRule.onNode(areaRow("Styles")).performClick()
+        composeRule.onNode(areaRow("Styles")).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithContentDescription("Duplicate Default Style").performClick()
@@ -1020,7 +1112,7 @@ class StyleEditorRouteTest {
         runBlocking { editor.store.switch("mine") }
         setContent(editor.viewModel to editor.store)
         openEditor()
-        composeRule.onNode(areaRow("Styles")).performClick()
+        composeRule.onNode(areaRow("Styles")).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithContentDescription("Rename Mine")
@@ -1048,7 +1140,7 @@ class StyleEditorRouteTest {
         }
         setContent(editor.viewModel to editor.store)
         openEditor()
-        composeRule.onNode(areaRow("Styles")).performClick()
+        composeRule.onNode(areaRow("Styles")).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithContentDescription("Duplicate Default Style")
@@ -1075,7 +1167,7 @@ class StyleEditorRouteTest {
         val editor = testStyleEditorGraph("nowplaying-reset")
         val nav = setContent(editor.viewModel to editor.store)
         openEditor()
-        composeRule.onNode(areaRow("Now playing")).performClick()
+        composeRule.onNode(areaRow("Now playing")).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         val resetDescription =
@@ -1164,7 +1256,7 @@ class StyleEditorRouteTest {
         val editor = testStyleEditorGraph("nowplaying-hideshow")
         setContent(editor.viewModel to editor.store)
         openEditor()
-        composeRule.onNode(areaRow("Now playing")).performClick()
+        composeRule.onNode(areaRow("Now playing")).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithContentDescription("Hide Artwork").performScrollTo().performClick()
@@ -1229,11 +1321,14 @@ class StyleEditorRouteTest {
         openEditor()
         composeRule.onNode(areaRow("Now playing")).performScrollTo().performClick()
         composeRule.waitForEditorState {
-            composeRule.onAllNodesWithContentDescription("Player: Compact").fetchSemanticsNodes()
-                .isNotEmpty()
+            composeRule.onAllNodesWithText(
+                appContext().getString(R.string.style_editor_now_playing_surface_compact),
+            ).fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Player: Expanded, portrait").performClick()
+        composeRule.onNodeWithText(
+            appContext().getString(R.string.style_editor_now_playing_surface_portrait),
+        ).performClick()
         composeRule.waitForEditorState {
             editor.viewModel.nowPlayingState.value.surface ==
                 app.omnisonic.feature.settings.styleeditor.StyleEditorPlayerSurface.EXPANDED_PORTRAIT
@@ -1284,7 +1379,7 @@ class StyleEditorRouteTest {
         runBlocking { editor.store.switch("reset-current") }
         setContent(editor.viewModel to editor.store)
         openEditor()
-        composeRule.onNode(areaRow("Now playing")).performClick()
+        composeRule.onNode(areaRow("Now playing")).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         // Both prospective resets would either duplicate PLAY_PAUSE or remove
@@ -1349,11 +1444,14 @@ class StyleEditorRouteTest {
             editor.viewModel.nowPlayingState.value.activeId == "lyrics-current"
         }
         composeRule.waitForEditorState {
-            composeRule.onAllNodesWithContentDescription("Player: Compact").fetchSemanticsNodes()
-                .isNotEmpty()
+            composeRule.onAllNodesWithText(
+                appContext().getString(R.string.style_editor_now_playing_surface_compact),
+            ).fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Player: Expanded, portrait").performClick()
+        composeRule.onNodeWithText(
+            appContext().getString(R.string.style_editor_now_playing_surface_portrait),
+        ).performClick()
         composeRule.waitForEditorState {
             editor.viewModel.nowPlayingState.value.blocks.any {
                 it.kind == NowPlayingBlockKind.LYRICS
@@ -1371,7 +1469,7 @@ class StyleEditorRouteTest {
     fun nowPlayingMoveBoundariesAreDisabledThroughRenderedButtons() {
         setContent()
         openEditor()
-        composeRule.onNode(areaRow("Now playing")).performClick()
+        composeRule.onNode(areaRow("Now playing")).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithContentDescription("Move Artwork up")
@@ -1387,7 +1485,7 @@ class StyleEditorRouteTest {
         val editor = testStyleEditorGraph("nowplaying-failure", replace = { _, _ -> false })
         setContent(editor.viewModel to editor.store)
         openEditor()
-        composeRule.onNode(areaRow("Now playing")).performClick()
+        composeRule.onNode(areaRow("Now playing")).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithContentDescription("Move Title up").performScrollTo().performClick()
@@ -1446,9 +1544,11 @@ class StyleEditorRouteTest {
         val editor = testStyleEditorGraph("nowplaying-template-slots")
         setContent(editor.viewModel to editor.store)
         openEditor()
-        composeRule.onNode(areaRow("Now playing")).performClick()
+        composeRule.onNode(areaRow("Now playing")).performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Player: Expanded, portrait").performClick()
+        composeRule.onNodeWithText(
+            appContext().getString(R.string.style_editor_now_playing_surface_portrait),
+        ).performClick()
         composeRule.waitForEditorState {
             editor.viewModel.nowPlayingState.value.textSlots.size == 4
         }
@@ -1488,7 +1588,7 @@ class StyleEditorRouteTest {
         val editor = testStyleEditorViewModel("home-rows")
         val nav = setContent(editor)
         openEditor()
-        composeRule.onNode(areaRow("Home")).performClick()
+        composeRule.onNode(areaRow("Home")).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         val context = appContext()
@@ -1548,7 +1648,7 @@ class StyleEditorRouteTest {
         val editor = testStyleEditorViewModel("library-columns")
         setContent(editor)
         openEditor()
-        composeRule.onNode(areaRow("Library")).performClick()
+        composeRule.onNode(areaRow("Library")).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         val context = appContext()
@@ -1589,11 +1689,243 @@ class StyleEditorRouteTest {
     }
 
     @Test
+    fun libraryAreaOffersSpacingHeaderChromeRowInfoAndCollapsedControls() {
+        val editor = testStyleEditorViewModel("library-presentation")
+        setContent(editor)
+        openEditor()
+        composeRule.onNode(areaRow("Library")).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val context = appContext()
+
+        listOf(
+            R.string.style_editor_library_spacing_title,
+            R.string.style_editor_library_header_title,
+            R.string.style_editor_library_chrome_title,
+            R.string.style_editor_library_row_info_title,
+            R.string.style_editor_library_collapsed_title,
+        ).forEach { title ->
+            composeRule.onNodeWithText(context.getString(title))
+                .performScrollTo()
+                .assertExists()
+        }
+        val spacingSurfaces = listOf(
+            R.string.style_editor_library_list_albums,
+            R.string.style_editor_library_list_artists,
+            R.string.style_editor_library_list_genres,
+            R.string.style_editor_library_list_playlists,
+            R.string.style_editor_library_list_album_tracks,
+            R.string.style_editor_library_list_artist_albums,
+            R.string.style_editor_library_list_artist_songs,
+            R.string.style_editor_library_list_genre_songs,
+            R.string.style_editor_library_list_playlist_tracks,
+        )
+        spacingSurfaces.forEach { listRes ->
+            val label = context.getString(listRes)
+            composeRule.onNodeWithText(
+                context.getString(R.string.style_editor_library_spacing_row_label, label),
+            ).performScrollTo().assertExists()
+        }
+        composeRule.onAllNodesWithText(
+            context.getString(
+                R.string.style_editor_library_spacing_row_label,
+                context.getString(R.string.style_editor_library_list_songs),
+            ),
+        ).assertCountEquals(0)
+        listOf(
+            R.string.style_editor_library_header_album,
+            R.string.style_editor_library_header_artist,
+            R.string.style_editor_library_header_genre,
+            R.string.style_editor_library_header_playlist,
+        ).forEach { headerRes ->
+            val header = context.getString(headerRes)
+            listOf(
+                R.string.style_editor_library_header_square,
+                R.string.style_editor_library_header_rounded,
+                R.string.style_editor_library_header_circle,
+                R.string.style_editor_library_header_hidden,
+            ).forEach { styleRes ->
+                composeRule.onNodeWithContentDescription(
+                    context.getString(
+                        R.string.style_editor_library_choice_a11y,
+                        header,
+                        context.getString(styleRes),
+                    ),
+                ).performScrollTo().assertExists()
+            }
+        }
+
+        val albumTracks = context.getString(R.string.style_editor_library_list_album_tracks)
+        val portrait = context.getString(R.string.style_editor_library_portrait)
+        composeRule.onNodeWithContentDescription(
+            context.getString(
+                R.string.style_editor_library_increase_spacing_a11y,
+                albumTracks,
+                portrait,
+            ),
+        ).performScrollTo().performClick()
+        composeRule.waitForEditorState {
+            editor.first.libraryState.value.spacingRows
+                .first { it.list == LibraryList.ALBUM_TRACKS }
+                .portraitSpacing == 9f
+        }
+
+        val albumHeader = context.getString(R.string.style_editor_library_header_album)
+        composeRule.onNodeWithContentDescription(
+            context.getString(
+                R.string.style_editor_library_choice_a11y,
+                albumHeader,
+                context.getString(R.string.style_editor_library_header_circle),
+            ),
+        ).performScrollTo().performClick()
+        composeRule.waitForEditorState {
+            editor.first.libraryState.value.headerThumbnails.album == HeaderThumbnailStyle.CIRCLE
+        }
+
+        val collapseAlbums = context.getString(R.string.style_editor_library_collapsed_artist_albums)
+        composeRule.onNodeWithContentDescription(collapseAlbums)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForEditorState {
+            editor.first.libraryState.value.collapsed.artistAlbums
+        }
+
+        val itemCount = context.getString(R.string.style_editor_library_chrome_item_count)
+        composeRule.onNodeWithContentDescription(itemCount)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForEditorState {
+            !editor.first.libraryState.value.showItemCount
+        }
+
+        val field1 = context.getString(R.string.style_editor_library_song_info_field_1)
+        composeRule.onNodeWithContentDescription(
+            context.getString(
+                R.string.style_editor_library_choice_a11y,
+                field1,
+                context.getString(R.string.style_editor_library_row_info_codec),
+            ),
+        ).performScrollTo().performClick()
+        composeRule.waitForEditorState {
+            editor.first.libraryState.value.songInfo == listOf(RowInfoField.CODEC)
+        }
+        val field2 = context.getString(R.string.style_editor_library_song_info_field_2)
+        composeRule.onNodeWithContentDescription(
+            context.getString(
+                R.string.style_editor_library_choice_a11y,
+                field2,
+                context.getString(R.string.style_editor_library_row_info_bitrate),
+            ),
+        ).performScrollTo().performClick()
+        composeRule.waitForEditorState {
+            editor.first.libraryState.value.songInfo ==
+                listOf(RowInfoField.CODEC, RowInfoField.BITRATE)
+        }
+
+        composeRule.onNodeWithContentDescription(
+            context.getString(
+                R.string.style_editor_library_reset_spacing_a11y,
+                albumTracks,
+                portrait,
+            ),
+        ).performScrollTo().assertExists()
+        composeRule.onNodeWithContentDescription(
+            context.getString(
+                R.string.style_editor_library_reset_header_a11y,
+                albumHeader,
+            ),
+        ).performScrollTo().assertExists()
+        composeRule.onNodeWithContentDescription(
+            context.getString(R.string.style_editor_library_reset_chrome_a11y),
+        ).performScrollTo().assertExists()
+        composeRule.onNodeWithContentDescription(
+            context.getString(R.string.style_editor_library_reset_song_info_a11y),
+        ).performScrollTo().assertExists()
+        composeRule.onNodeWithContentDescription(
+            context.getString(R.string.style_editor_library_reset_collapsed_a11y, collapseAlbums),
+        ).performScrollTo().assertExists()
+
+        composeRule.onNodeWithContentDescription(
+            context.getString(R.string.style_editor_library_reset_song_info_a11y),
+        ).performScrollTo().performClick()
+        composeRule.waitForEditorState {
+            editor.first.libraryState.value.songInfo.isEmpty()
+        }
+
+        composeRule.onNodeWithContentDescription(
+            context.getString(R.string.style_editor_library_reset_screen_a11y),
+        ).performScrollTo().performClick()
+        composeRule.waitForEditorState {
+            !editor.first.libraryState.value.canResetLibrary
+        }
+        val resetState = editor.first.libraryState.value
+        assertThat(resetState.failure).isNull()
+        assertThat(resetState.spacingRows.first { it.list == LibraryList.ALBUM_TRACKS }.portraitSpacing)
+            .isEqualTo(8f)
+        assertThat(resetState.headerThumbnails.album).isEqualTo(HeaderThumbnailStyle.ROUNDED)
+        assertThat(resetState.collapsed.artistAlbums).isFalse()
+        assertThat(resetState.showItemCount).isTrue()
+    }
+
+    @Test
+    fun nowPlayingRemainingTimeSwitchIsOnlyOnExpandedSurfaces() {
+        val editor = testStyleEditorGraph("remaining-time")
+        setContent(editor.viewModel to editor.store)
+        openEditor()
+        composeRule.onNode(areaRow("Now playing")).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val context = appContext()
+        val label = context.getString(R.string.style_editor_now_playing_remaining_time)
+
+        composeRule.onAllNodesWithText(label).assertCountEquals(0)
+        composeRule.onNodeWithText(
+            context.getString(R.string.style_editor_now_playing_surface_portrait),
+        ).performClick()
+        composeRule.waitForEditorState {
+            editor.viewModel.nowPlayingState.value.surface ==
+                StyleEditorPlayerSurface.EXPANDED_PORTRAIT
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(label).performScrollTo().assertExists()
+
+        composeRule.onNodeWithContentDescription(label).performScrollTo().performClick()
+        composeRule.waitForEditorState {
+            !editor.viewModel.nowPlayingState.value.showRemainingTime
+        }
+        composeRule.onNodeWithContentDescription(
+            context.getString(R.string.style_editor_now_playing_reset_remaining_time_a11y),
+        ).performScrollTo().assertExists()
+
+        composeRule.onNodeWithText(
+            context.getString(R.string.style_editor_now_playing_surface_landscape),
+        ).performScrollTo().performClick()
+        composeRule.waitForEditorState {
+            editor.viewModel.nowPlayingState.value.surface ==
+                StyleEditorPlayerSurface.EXPANDED_LANDSCAPE
+        }
+        composeRule.waitForIdle()
+        assertThat(editor.viewModel.nowPlayingState.value.showRemainingTime).isTrue()
+        composeRule.onNodeWithContentDescription(label).performScrollTo().assertExists()
+        composeRule.onNodeWithContentDescription(
+            context.getString(R.string.style_editor_now_playing_reset_remaining_time_a11y),
+        ).assertDoesNotExist()
+
+        composeRule.onNodeWithText(
+            context.getString(R.string.style_editor_now_playing_surface_compact),
+        ).performScrollTo().performClick()
+        composeRule.waitForEditorState {
+            editor.viewModel.nowPlayingState.value.surface == StyleEditorPlayerSurface.COMPACT
+        }
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(label).assertCountEquals(0)
+        composeRule.onNodeWithContentDescription(label).assertDoesNotExist()
+    }
+
+    @Test
     fun noEditorCopyPromisesStateTheAppDoesNotHave() {
         setContent()
         openEditor()
 
-        composeRule.onNode(areaRow("Styles")).performClick()
+        composeRule.onNode(areaRow("Styles")).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         val texts = composeRule.onAllNodes(hasText()).fetchSemanticsNodes()
@@ -1662,7 +1994,7 @@ class StyleEditorRouteTest {
 
         assertThat(headingTexts()).containsExactly("Style editor")
         composeRule.onNodeWithContentDescription("Back").assertExists()
-        composeRule.onAllNodes(isAreaRow()).assertCountEquals(7)
+        composeRule.onAllNodes(isAreaRow()).assertCountEquals(8)
 
         composeRule.onNode(areaRow("Advanced")).performScrollTo().performClick()
         composeRule.waitForEditorState {
@@ -1673,6 +2005,172 @@ class StyleEditorRouteTest {
         assertThat(headingTexts()).containsExactly("Advanced")
         composeRule.onNodeWithContentDescription("Back").assertExists()
         composeRule.onNodeWithContentDescription("Copy the active style JSON").assertExists()
+    }
+
+    @Test
+    fun navigationAreaShowsTypeCardsRailExplanationAndBlocksHidingSettings() {
+        val editor = testStyleEditorViewModel("navigation-area")
+        val nav = setContent(editor)
+        openEditor()
+        composeRule.onNode(areaRow("Navigation")).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertThat(nav.currentDestination?.route).isEqualTo(ShellRoutes.STYLE_EDITOR_AREA)
+        assertThat(currentArea(nav)).isEqualTo("navigation")
+
+        val context = appContext()
+        listOf(
+            R.string.style_editor_navigation_tabs_title,
+            R.string.style_editor_navigation_type_title,
+            R.string.style_editor_navigation_inverted,
+            R.string.style_editor_navigation_transparency,
+            R.string.style_editor_navigation_floating_title,
+            R.string.style_editor_navigation_status_title,
+            R.string.style_editor_navigation_bar_title,
+        ).forEach { label ->
+            composeRule.onNodeWithText(context.getString(label)).assertExists()
+        }
+        composeRule.onNodeWithText(
+            context.getString(R.string.style_editor_navigation_rail_landscape_only),
+        ).assertExists()
+
+        composeRule.onNodeWithContentDescription("Hide Settings")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(
+            context.getString(R.string.style_editor_navigation_warning_title),
+        ).assertExists()
+        composeRule.onNodeWithText(
+            context.getString(R.string.style_editor_navigation_warning_do_not_show),
+        ).performClick()
+        composeRule.onNodeWithText(
+            context.getString(R.string.style_editor_navigation_warning_cancel),
+        ).performClick()
+        composeRule.waitForEditorState {
+            editor.first.navigationState.value.hideSettingsWarningSuppressed
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("Hide Settings")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(
+            context.getString(R.string.style_editor_navigation_warning_body),
+        ).assertExists()
+        composeRule.onNodeWithText(
+            context.getString(R.string.style_editor_navigation_warning_title),
+        ).assertDoesNotExist()
+        assertThat(
+            editor.first.navigationState.value.navigation.tabs
+                .first { it.tab == app.omnisonic.core.model.style.NavTab.SETTINGS }.visible,
+        ).isTrue()
+    }
+
+    @Test
+    fun hiddenSettingsGearPushesTheSettingsRouteAndBackReturnsHome() {
+        val document = StyleDocument(
+            id = "nav-gear",
+            name = "Nav gear",
+            navigation = StyleNavigation(
+                tabs = listOf(
+                    StyleTabEntry(NavTab.HOME),
+                    StyleTabEntry(NavTab.LIBRARY),
+                    StyleTabEntry(NavTab.SEARCH),
+                    StyleTabEntry(NavTab.SETTINGS, visible = false),
+                ),
+                settingsShortcut = app.omnisonic.core.model.style.StyleSettingsShortcut(home = true),
+            ),
+        )
+        val source = ProfileStyleTokenSource(flowOf(document))
+        val state = ShellUiState(
+            tabs = listOf(MainTab.HOME, MainTab.LIBRARY, MainTab.SEARCH),
+            startRoute = ShellRoutes.HOME,
+            onboardingComplete = true,
+            hasProvider = true,
+        )
+        val nav = setContent(state = state, tokenSource = source)
+        composeRule.waitForIdle()
+        composeRule.onAllNodes(tabItem("Settings")).assertCountEquals(0)
+        composeRule.onNodeWithContentDescription("Open Settings").assertExists().performClick()
+        composeRule.waitForIdle()
+        assertThat(nav.currentDestination?.route).isEqualTo(ShellRoutes.SETTINGS)
+        composeRule.onNodeWithText("Style editor").assertExists()
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.waitForIdle()
+        assertThat(nav.currentDestination?.route).isEqualTo(ShellRoutes.HOME)
+    }
+
+    @Test
+    fun settingsGearIsAbsentWhenTheShortcutIsDisabled() {
+        val source = ProfileStyleTokenSource(flowOf(StyleDocument(id = "nav", name = "Nav")))
+        setContent(tokenSource = source)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithContentDescription("Open Settings").assertCountEquals(0)
+    }
+
+    @Test
+    fun hiddenCurrentTabFallsBackToTheFirstVisibleTab() {
+        val state = ShellUiState(
+            tabs = listOf(MainTab.HOME, MainTab.LIBRARY),
+            startRoute = ShellRoutes.SEARCH,
+            onboardingComplete = true,
+            hasProvider = true,
+        )
+        val nav = setContent(state = state)
+        composeRule.waitForIdle()
+        assertThat(nav.currentDestination?.route).isEqualTo(ShellRoutes.HOME)
+    }
+
+    @Test
+    fun invertedBottomBarMovesToTheTopEdge() {
+        val source = ProfileStyleTokenSource(
+            flowOf(
+                StyleDocument(
+                    id = "nav-inverted",
+                    name = "Nav inverted",
+                    navigation = StyleNavigation(inverted = true),
+                ),
+            ),
+        )
+        setContent(tokenSource = source)
+        composeRule.waitForIdle()
+        val rootBounds = composeRule.onRoot().getBoundsInRoot()
+        val rootHeight = (rootBounds.bottom - rootBounds.top).value
+        val tabTop = composeRule.onNode(tabItem("Home")).getBoundsInRoot().top.value
+        assertThat(tabTop).isLessThan(rootHeight / 2f)
+    }
+
+    @Test
+    fun systemBarProtectionUsesRealInsetHeightsAndNeverConsumesClicks() {
+        val source = ProfileStyleTokenSource(
+            flowOf(
+                StyleDocument(
+                    id = "nav-protection",
+                    name = "Nav protection",
+                    navigation = StyleNavigation(
+                        statusBar = StyleSystemBarProtection(enabled = true, transparency = 0.25f),
+                        navigationBar = StyleSystemBarProtection(enabled = true, transparency = 0.5f),
+                    ),
+                ),
+            ),
+        )
+        composeRule.setContent {
+            OmnisonicTheme(source = source) {
+                SystemBarProtectionOverlay(statusHeight = 24.dp, navigationHeight = 48.dp)
+            }
+        }
+        composeRule.waitForIdle()
+        val status = composeRule.onNodeWithTag("systemBarProtectionStatus")
+        val navigation = composeRule.onNodeWithTag("systemBarProtectionNavigation")
+        status.assertExists().assertHasNoClickAction()
+        navigation.assertExists().assertHasNoClickAction()
+        val statusBounds = status.getBoundsInRoot()
+        val navigationBounds = navigation.getBoundsInRoot()
+        assertThat((statusBounds.bottom - statusBounds.top).value).isAtLeast(23.5f)
+        assertThat((statusBounds.bottom - statusBounds.top).value).isAtMost(24.5f)
+        assertThat((navigationBounds.bottom - navigationBounds.top).value).isAtLeast(47.5f)
+        assertThat((navigationBounds.bottom - navigationBounds.top).value).isAtMost(48.5f)
     }
 
     @Test

@@ -876,8 +876,6 @@ class CompactActionContractTest {
                         startRoute = ShellRoutes.LIBRARY,
                         onboardingComplete = true,
                         hasProvider = true,
-                        portraitNavOverride = null,
-                        landscapeNavOverride = null,
                     ),
                     settingsViewModel = settingsViewModel,
                     historySettingsViewModel = testHistorySettingsViewModel(),
@@ -1324,8 +1322,6 @@ class CompactTransportLoggingTest {
                         startRoute = ShellRoutes.LIBRARY,
                         onboardingComplete = true,
                         hasProvider = true,
-                        portraitNavOverride = null,
-                        landscapeNavOverride = null,
                     ),
                     settingsViewModel = settingsViewModel,
                     historySettingsViewModel = testHistorySettingsViewModel(),
@@ -1412,9 +1408,10 @@ class ContextualLyricsValidationTest {
     fun lyricsButtonWithHiddenLyricsBlockRejectsAtIndexedPath() {
         val json = """
             {
-              "schemaVersion": 1,
+              "schemaVersion": 3,
               "id": "lyrics-without-host",
               "name": "Lyrics without host",
+              "app": {}, "home": {}, "pages": {}, "navigation": {},
               "nowPlaying": {
                 "expanded": {
                   "portrait": {
@@ -1446,9 +1443,10 @@ class ContextualLyricsValidationTest {
     fun lyricsButtonWithHiddenArtworkRejectsAtIndexedPath() {
         val json = """
             {
-              "schemaVersion": 1,
+              "schemaVersion": 3,
               "id": "lyrics-without-art",
               "name": "Lyrics without art",
+              "app": {}, "home": {}, "pages": {}, "navigation": {},
               "nowPlaying": {
                 "expanded": {
                   "portrait": {
@@ -1479,9 +1477,10 @@ class ContextualLyricsValidationTest {
     fun lyricsButtonInCompactRejectsAtIndexedPath() {
         val json = """
             {
-              "schemaVersion": 1,
+              "schemaVersion": 3,
               "id": "compact-lyrics",
               "name": "Compact lyrics",
+              "app": {}, "home": {}, "pages": {}, "navigation": {},
               "nowPlaying": {
                 "compact": {
                   "buttons": [
@@ -1760,9 +1759,10 @@ class CompactProgressContractTest {
     fun compactSliderRejects() {
         val json = """
             {
-              "schemaVersion": 1,
+              "schemaVersion": 3,
               "id": "compact-slider",
               "name": "Compact slider",
+              "app": {}, "home": {}, "pages": {}, "navigation": {},
               "nowPlaying": { "compact": { "progress": { "appearance": "SLIDER", "heightDp": 32 } } }
             }
         """
@@ -1777,9 +1777,10 @@ class CompactProgressContractTest {
     fun compactRemainingTimeRejects() {
         val json = """
             {
-              "schemaVersion": 1,
+              "schemaVersion": 3,
               "id": "compact-remaining",
               "name": "Compact remaining",
+              "app": {}, "home": {}, "pages": {}, "navigation": {},
               "nowPlaying": { "compact": { "progress": { "showRemainingTime": true } } }
             }
         """
@@ -2399,12 +2400,13 @@ class PlayerActionDecodeScopeTest {
     fun repeatedNoneIsLegalInEveryComposition() {
         val json = """
             {
-              "schemaVersion": 1,
+              "schemaVersion": 3,
               "id": "repeated-none",
               "name": "Repeated NONE",
               "app": {},
               "home": {},
               "pages": {},
+              "navigation": {},
               "nowPlaying": {
                 "compact": { "buttons": [
                   {"action": "NONE"}, {"action": "NONE"}, {"action": "PLAY_PAUSE"}
@@ -2428,12 +2430,13 @@ class PlayerActionDecodeScopeTest {
     fun crossCompositionReuseOfOneActionIsLegal() {
         val json = """
             {
-              "schemaVersion": 1,
+              "schemaVersion": 3,
               "id": "cross-scope",
               "name": "Cross scope",
               "app": {},
               "home": {},
               "pages": {},
+              "navigation": {},
               "nowPlaying": {
                 "expanded": {
                   "portrait": { "buttons": [{"action": "PLAY_PAUSE"}, {"action": "NEXT"}] },
@@ -2450,9 +2453,10 @@ class PlayerActionDecodeScopeTest {
     fun duplicateActionRejectsInLandscapeAtItsIndexedPath() {
         val json = """
             {
-              "schemaVersion": 1,
+              "schemaVersion": 3,
               "id": "duplicate-landscape",
               "name": "Duplicate landscape",
+              "app": {}, "home": {}, "pages": {}, "navigation": {},
               "nowPlaying": {
                 "expanded": {
                   "landscape": { "buttons": [
@@ -2474,9 +2478,10 @@ class PlayerActionDecodeScopeTest {
     fun unsupportedActionRejectsInPortraitAtItsIndexedPath() {
         val json = """
             {
-              "schemaVersion": 1,
+              "schemaVersion": 3,
               "id": "unsupported-portrait",
               "name": "Unsupported portrait",
+              "app": {}, "home": {}, "pages": {}, "navigation": {},
               "nowPlaying": {
                 "expanded": {
                   "portrait": { "buttons": [

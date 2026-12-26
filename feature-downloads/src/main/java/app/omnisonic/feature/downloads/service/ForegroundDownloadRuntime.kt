@@ -20,6 +20,8 @@ import app.omnisonic.core.data.downloads.DownloadWorkerCoordinator
 import app.omnisonic.core.data.downloads.OfflineFileSweep
 import app.omnisonic.core.data.downloads.OfflineRootWorkGate
 import app.omnisonic.core.data.downloads.OfflineStorage
+import app.omnisonic.core.data.downloads.OfflineStorageBlock
+import app.omnisonic.core.data.downloads.OfflineStorageState
 import app.omnisonic.core.data.network.NetworkMonitor
 import app.omnisonic.core.model.log.OmnisonicLogger
 import app.omnisonic.provider.api.DownloadEnqueueResult
@@ -251,8 +253,17 @@ class ForegroundDownloadRuntime(
     }
 
     private suspend fun runSession() {
-        val coordinator = coordinator()
-        ensureRecovered(coordinator)
+        // A recovery failure (for example an unverifiable pending export
+        // document) keeps claims blocked, but it must not escape the session
+        // and kill the process on the shared scope.
+        val coordinator = try {
+            coordinator().also { ensureRecovered(it) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            logger.error(TAG, "download recovery failed; claims stay blocked", failure)
+            return
+        }
         val handler = handlers.create(coordinator)
         val reactions = automaticRuleReactions.create(coordinator, runGate)
         val reactionJob = processScope.launch {
@@ -329,7 +340,7 @@ class ForegroundDownloadRuntime(
             val snapshot = settings.awaitReady()
             coordinator.updateWorkerCount(snapshot.workerCount)
             paused = settings.isGloballyPaused()
-            val gateBlock = DownloadRunGateRules.block(snapshot, network.current(), storage.prepare(0))
+            val gateBlock = DownloadRunGateRules.block(snapshot, network.current(), storageReadiness())
             blocked = gateBlock
             if (gateBlock != null) {
                 pendingCount = repository.pendingCount(ProfileScope.Unrestricted)
@@ -384,6 +395,19 @@ class ForegroundDownloadRuntime(
                 wake.trySend(Unit)
             }
         }
+    }
+
+    /**
+     * A failed readiness probe (an unreadable settings store or volume) blocks
+     * claims like an unavailable root instead of aborting the worker loop.
+     */
+    private suspend fun storageReadiness(): OfflineStorageState = try {
+        storage.prepare(0)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        logger.warn(TAG, "storage readiness check failed; treating storage as blocked", failure)
+        OfflineStorageState.Blocked(OfflineStorageBlock.ROOT_UNAVAILABLE)
     }
 
     private fun publishNotification() {

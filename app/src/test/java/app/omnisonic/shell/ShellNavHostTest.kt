@@ -32,8 +32,6 @@ private fun fixedShellState(
     startRoute = startRoute,
     onboardingComplete = startRoute == OnboardingGate.HOME_ROUTE,
     hasProvider = hasProvider,
-    portraitNavOverride = null,
-    landscapeNavOverride = null,
 )
 
 private fun concreteRoute(pattern: String): String = when (pattern) {

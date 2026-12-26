@@ -197,6 +197,42 @@ class BrowsePagingTest : DatabaseTestBase() {
     }
 
     @Test
+    fun missingSongsAreHiddenFromBrowseAndAlbumTracks() = runDbTest {
+        val provider = newProvider(id = 1)
+        val album = seedAlbum(id = 1, providerId = provider.id, title = "Album")
+        songDao.upsert(
+            SongEntity(
+                id = 11, providerId = provider.id, externalId = "song-live", albumId = album.id,
+                title = "Live", updatedAt = 1_000,
+            ),
+        )
+        songDao.upsert(
+            SongEntity(
+                id = 12, providerId = provider.id, externalId = "song-missing", albumId = album.id,
+                title = "Missing", missingOnServer = true, updatedAt = 1_000,
+            ),
+        )
+        val vanishedAlbum = seedAlbum(id = 2, providerId = provider.id, title = "Vanished")
+        songDao.upsert(
+            SongEntity(
+                id = 21, providerId = provider.id, externalId = "song-vanished", albumId = vanishedAlbum.id,
+                title = "Vanished", missingOnServer = true, updatedAt = 1_000,
+            ),
+        )
+        val repo = repository
+
+        val songs = repo.songs(offset = 0, limit = 10)
+        val albums = repo.albums(offset = 0, limit = 10)
+        val tracks = db.songDao().albumTracks(ProfileScope.Unrestricted, album.id, 10, 0)
+
+        assertThat(songs.items.map { it.externalId }).containsExactly("song-live")
+        assertThat(repo.songCount()).isEqualTo(1)
+        assertThat(albums.items.map { it.id }).containsExactly(album.id)
+        assertThat(repo.albumCount()).isEqualTo(1)
+        assertThat(tracks.map { it.externalId }).containsExactly("song-live")
+    }
+
+    @Test
     fun offsetBeyondTheEndYieldsAnEmptyPageWithoutError() = runDbTest {
         val provider = newProvider(id = 1)
         repeat(3) { index -> seedAlbum(id = index + 1L, providerId = provider.id, title = "Album $index") }

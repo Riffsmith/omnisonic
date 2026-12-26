@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 4,
   "id": "builtin-default",
   "name": "Default Style",
   "app": {
@@ -96,6 +96,72 @@
         "portrait": 8,
         "landscape": 8
       }
+    },
+    "albumTracks": {
+      "columns": {
+        "portrait": 3,
+        "landscape": 5
+      },
+      "spacingDp": {
+        "portrait": 8,
+        "landscape": 8
+      }
+    },
+    "artistAlbums": {
+      "columns": {
+        "portrait": 3,
+        "landscape": 5
+      },
+      "spacingDp": {
+        "portrait": 8,
+        "landscape": 8
+      }
+    },
+    "artistSongs": {
+      "columns": {
+        "portrait": 3,
+        "landscape": 5
+      },
+      "spacingDp": {
+        "portrait": 8,
+        "landscape": 8
+      }
+    },
+    "genreSongs": {
+      "columns": {
+        "portrait": 3,
+        "landscape": 5
+      },
+      "spacingDp": {
+        "portrait": 8,
+        "landscape": 8
+      }
+    },
+    "playlistTracks": {
+      "columns": {
+        "portrait": 3,
+        "landscape": 5
+      },
+      "spacingDp": {
+        "portrait": 8,
+        "landscape": 8
+      }
+    },
+    "headerThumbnails": {
+      "album": "ROUNDED",
+      "artist": "ROUNDED",
+      "genre": "ROUNDED",
+      "playlist": "ROUNDED"
+    },
+    "collapsed": {
+      "artistAlbums": false,
+      "artistSongs": false
+    },
+    "chrome": {
+      "showItemCount": true
+    },
+    "metadata": {
+      "songInfo": []
     }
   },
   "nowPlaying": {
@@ -154,7 +220,9 @@
       "progress": {
         "appearance": "HAIRLINE",
         "heightDp": 2,
-        "showRemainingTime": false
+        "showRemainingTime": false,
+        "color": null,
+        "invertColors": false
       },
       "topBar": {
         "text": {
@@ -169,7 +237,30 @@
             "maxLines": 1
           }
         }
-      }
+      },
+      "geometry": {
+        "size": "DEFAULT",
+        "margins": {
+          "top": 0,
+          "start": 0,
+          "end": 0,
+          "bottom": 0
+        },
+        "cornerRadiusDp": 0,
+        "leftHanded": false
+      },
+      "thumbnail": {
+        "shape": "ROUNDED",
+        "cornerPercent": null,
+        "clickTogglesPlayPause": false,
+        "showPauseButton": false,
+        "rotation": "NONE"
+      },
+      "seek": {
+        "backSeconds": 10,
+        "forwardSeconds": 10
+      },
+      "buttonColor": null
     },
     "expanded": {
       "portrait": {
@@ -245,7 +336,9 @@
         "progress": {
           "appearance": "SLIDER",
           "heightDp": 4,
-          "showRemainingTime": true
+          "showRemainingTime": true,
+          "color": null,
+          "invertColors": false
         },
         "topBar": {
           "text": {
@@ -335,7 +428,9 @@
         "progress": {
           "appearance": "SLIDER",
           "heightDp": 4,
-          "showRemainingTime": true
+          "showRemainingTime": true,
+          "color": null,
+          "invertColors": false
         },
         "topBar": {
           "text": {
@@ -354,5 +449,48 @@
       }
     },
     "background": null
+  },
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "HOME",
+        "visible": true
+      },
+      {
+        "tab": "LIBRARY",
+        "visible": true
+      },
+      {
+        "tab": "SEARCH",
+        "visible": true
+      },
+      {
+        "tab": "SETTINGS",
+        "visible": true
+      }
+    ],
+    "type": {
+      "portrait": "BOTTOM_BAR",
+      "landscape": "NAVIGATION_RAIL"
+    },
+    "inverted": false,
+    "transparency": 0,
+    "floatingBar": {
+      "enabled": false,
+      "fullWidth": false,
+      "horizontalPaddingDp": 16
+    },
+    "statusBar": {
+      "enabled": false,
+      "transparency": 0
+    },
+    "navigationBar": {
+      "enabled": false,
+      "transparency": 0
+    },
+    "settingsShortcut": {
+      "home": false,
+      "library": false
+    }
   }
 }

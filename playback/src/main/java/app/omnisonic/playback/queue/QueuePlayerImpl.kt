@@ -76,6 +76,13 @@ class QueuePlayerImpl(
     private var startJob: Job? = null
     private var prepareJob: Job? = null
     private var released = false
+    private var transportPaused = false
+
+    /** Queue item of the start coroutine currently resolving, if any. */
+    private var pendingStartTargetId: Long? = null
+
+    /** True when the pending start is a mid-track replan of the loaded entry. */
+    private var pendingStartIsReplan = false
 
     /** The stream the current entry was last started with; null when unknown. */
     private var currentStream: ResolvedStream? = null
@@ -96,6 +103,7 @@ class QueuePlayerImpl(
         startEntriesIndex: Int,
         sourceType: String?,
         sourceData: String?,
+        startShuffled: Boolean,
     ) {
         if (released) return
         val previous = currentEntry()
@@ -114,7 +122,12 @@ class QueuePlayerImpl(
         }
         val startIndex = startEntriesIndex.coerceIn(this.entries.indices)
         val startId = this.entries[startIndex].queueItemId
-        if (shuffleOn) {
+        if (startShuffled) {
+            shuffleOn = true
+            bumpSeed()
+            regenerateOrder(-1)
+            playIndex = 0
+        } else if (shuffleOn) {
             bumpSeed()
             regenerateOrder(startIndex)
             playIndex = orderPosFor(startId)?.takeIf { it >= 0 } ?: 0
@@ -333,8 +346,28 @@ class QueuePlayerImpl(
         startCurrent(TrackChangeCause.SOURCE_START, null)
     }
 
+    override fun setTransportPaused(paused: Boolean): Boolean {
+        if (released) return false
+        transportPaused = paused
+        if (!paused) return false
+        pendingStartTargetId ?: return false
+        val wasReplan = pendingStartIsReplan
+        pendingStartTargetId = null
+        pendingStartIsReplan = false
+        startJob?.cancel()
+        startJob = null
+        if (wasReplan) {
+            // The engine still holds this entry's loaded stream; the replan
+            // only armed a position for the abandoned re-request.
+            pendingPositionMs = 0L
+            pendingPositionId = null
+            return false
+        }
+        return true
+    }
+
     override fun replanCurrentStream() {
-        if (released) return
+        if (released || transportPaused) return
         val current = currentEntry() ?: return
         if (!playing) return
         if (current.isRadioStation) return
@@ -425,6 +458,8 @@ class QueuePlayerImpl(
 
     override fun restore(snapshot: QueueState) {
         if (released) return
+        pendingStartTargetId = null
+        pendingStartIsReplan = false
         entries = snapshot.entries
         val snapShuffle = snapshot.shuffle
         val orderValid = snapShuffle != null &&
@@ -456,6 +491,7 @@ class QueuePlayerImpl(
     }
 
     override fun onEngineFinishedCurrent() {
+        if (transportPaused) return
         val entry = currentEntry() ?: return
         bus.emit(PlaybackEvent.Finished(entry, entry.durationMs ?: lastPositionMs))
         when (repeat) {
@@ -465,6 +501,7 @@ class QueuePlayerImpl(
     }
 
     override fun onEngineError() {
+        if (transportPaused) return
         val entry = currentEntry() ?: return
         advanceNatural(entry, TrackChangeCause.AUTO_ADVANCE)
     }
@@ -517,6 +554,8 @@ class QueuePlayerImpl(
         playing = true
         startJob?.cancel()
         prepareJob?.cancel()
+        pendingStartTargetId = target.queueItemId
+        pendingStartIsReplan = cause == TrackChangeCause.REPLAN
         startJob = engineScope.launch {
             // Read before resolve: the 2-arg seam needs the armed position to
             // bake it into the request. Cleared only after the generation
@@ -526,6 +565,18 @@ class QueuePlayerImpl(
                 ?: 0L
             val resolved = streamResolver.resolve(target, restorePosition)
             if (gen != startGeneration) return@launch
+            pendingStartTargetId = null
+            pendingStartIsReplan = false
+            if (transportPaused) {
+                // A pause landed while resolving: never start audio now. Keep
+                // the armed position for replay; a cancelled replan leaves the
+                // loaded engine stream as the resume point.
+                if (cause == TrackChangeCause.REPLAN) {
+                    pendingPositionMs = 0L
+                    pendingPositionId = null
+                }
+                return@launch
+            }
             pendingPositionMs = 0L
             pendingPositionId = null
             if (resolved == null) {
@@ -597,6 +648,8 @@ class QueuePlayerImpl(
     private fun resetPlayback() {
         playing = false
         startGeneration++
+        pendingStartTargetId = null
+        pendingStartIsReplan = false
         startJob?.cancel()
         prepareJob?.cancel()
         currentStream = null

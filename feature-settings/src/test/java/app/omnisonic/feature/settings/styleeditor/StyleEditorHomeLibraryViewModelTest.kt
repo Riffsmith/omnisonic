@@ -15,13 +15,19 @@ import app.omnisonic.core.data.style.StyleReadResult
 import app.omnisonic.core.data.style.StyleRepository
 import app.omnisonic.core.model.log.LogSink
 import app.omnisonic.core.model.log.OmnisonicLogger
+import app.omnisonic.core.model.style.HeaderThumbnailStyle
 import app.omnisonic.core.model.style.HomeSection
 import app.omnisonic.core.model.style.HomeSectionEntry
 import app.omnisonic.core.model.style.OrientationPair
+import app.omnisonic.core.model.style.RowInfoField
+import app.omnisonic.core.model.style.StyleCollapsedDefaults
 import app.omnisonic.core.model.style.StyleDocument
+import app.omnisonic.core.model.style.StyleHeaderThumbnails
 import app.omnisonic.core.model.style.StyleHome
+import app.omnisonic.core.model.style.StyleLibraryChrome
 import app.omnisonic.core.model.style.StyleListLayout
 import app.omnisonic.core.model.style.StylePages
+import app.omnisonic.core.model.style.StyleRowMetadata
 import app.omnisonic.core.model.style.StyleWriteResult
 import app.omnisonic.core.model.style.StyleWriter
 import app.omnisonic.style.LibraryList
@@ -224,6 +230,29 @@ class StyleEditorHomeLibraryViewModelTest {
 
     private fun stored(graph: Graph, id: String): StyleDocument =
         (graph.repository.read(id) as StyleReadResult.Loaded).document
+
+    private suspend fun assertLibraryWriteIsStale(
+        external: StyleDocument,
+        expectedKind: StyleEditorCommandKind,
+        action: (StyleEditorViewModel) -> Unit,
+    ) {
+        val graph = graph()
+        loadedLibrary(graph)
+        val externalText = text(external)
+        val file = File(stylesDir(), "mid.json")
+        file.writeText(externalText, Charsets.UTF_8)
+        val writesBefore = graph.writes.count
+
+        action(graph.viewModel)
+
+        val state = withTimeout(5_000) {
+            graph.viewModel.libraryState.first { !it.pending && it.failure != null }
+        }
+        assertThat(state.failure?.kind).isEqualTo(expectedKind)
+        assertThat(state.failure?.message).contains("style changed")
+        assertThat(file.readText(Charsets.UTF_8)).isEqualTo(externalText)
+        assertThat(graph.writes.count).isEqualTo(writesBefore)
+    }
 
     private fun order(document: StyleDocument): List<HomeSection> =
         document.home.sections.map { it.section }
@@ -488,4 +517,335 @@ class StyleEditorHomeLibraryViewModelTest {
             .inOrder()
         assertThat(graph.writes.count).isAtLeast(2)
     }
+
+    @Test
+    fun `the library state projects every new control and its base`() = runTest {
+        val graph = graph(
+            document = midDocument.copy(
+                pages = midDocument.pages.copy(
+                    headerThumbnails = StyleHeaderThumbnails(album = HeaderThumbnailStyle.CIRCLE),
+                    collapsed = StyleCollapsedDefaults(artistSongs = true),
+                    chrome = StyleLibraryChrome(showItemCount = false),
+                    metadata = StyleRowMetadata(listOf(RowInfoField.YEAR)),
+                ),
+            ),
+        )
+        val state = loadedLibrary(graph)
+
+        assertThat(state.spacingRows.map { it.list }).containsExactly(
+            LibraryList.ALBUMS,
+            LibraryList.ARTISTS,
+            LibraryList.GENRES,
+            LibraryList.PLAYLISTS,
+            LibraryList.ALBUM_TRACKS,
+            LibraryList.ARTIST_ALBUMS,
+            LibraryList.ARTIST_SONGS,
+            LibraryList.GENRE_SONGS,
+            LibraryList.PLAYLIST_TRACKS,
+        ).inOrder()
+        assertThat(state.spacingRows.map { it.list }).doesNotContain(LibraryList.SONGS)
+        assertThat(state.spacingRows).hasSize(9)
+        assertThat(state.headerThumbnails.album).isEqualTo(HeaderThumbnailStyle.CIRCLE)
+        assertThat(state.headerThumbnails.artist).isEqualTo(HeaderThumbnailStyle.ROUNDED)
+        assertThat(state.collapsed.artistAlbums).isFalse()
+        assertThat(state.collapsed.artistSongs).isTrue()
+        assertThat(state.showItemCount).isFalse()
+        assertThat(state.songInfo).containsExactly(RowInfoField.YEAR)
+        assertThat(state.base).isNotNull()
+        assertThat(state.canReset(StyleEditorLibraryResetField.HeaderThumbnail(StyleEditorLibraryHeader.ALBUM)))
+            .isTrue()
+        assertThat(state.canReset(StyleEditorLibraryResetField.HeaderThumbnail(StyleEditorLibraryHeader.ARTIST)))
+            .isFalse()
+        assertThat(
+            state.canReset(
+                StyleEditorLibraryResetField.Spacing(
+                    LibraryList.ALBUM_TRACKS,
+                    StyleEditorLibraryOrientation.PORTRAIT,
+                ),
+            ),
+        ).isFalse()
+    }
+
+    @Test
+    fun `a spacing step applies live to its own surface and orientation only`() = runTest {
+        val graph = graph()
+        loadedLibrary(graph)
+
+        graph.viewModel.stepLibrarySpacing(
+            LibraryList.ALBUM_TRACKS,
+            StyleEditorLibraryOrientation.PORTRAIT,
+            1,
+        )
+
+        val state = settledLibrary(graph) { library ->
+            library.spacingRows.first { it.list == LibraryList.ALBUM_TRACKS }.portraitSpacing == 9f
+        }
+        assertThat(state.failure).isNull()
+        val stored = stored(graph, "mid")
+        assertThat(stored.pages.albumTracks.spacingDp.portrait).isEqualTo(9f)
+        assertThat(stored.pages.albumTracks.spacingDp.landscape).isEqualTo(8f)
+        assertThat(stored.pages.albumTracks.columns).isEqualTo(StyleListLayout.DEFAULT_COLUMNS)
+        assertThat(stored.pages.artistAlbums).isEqualTo(StyleListLayout())
+        val tokens = withTimeout(5_000) {
+            graph.tokens.tokenFlow.first { it.library.albumTracks.portrait.spacing.value == 9f }
+        }
+        assertThat(tokens.library.albumTracks.portrait.spacing.value).isEqualTo(9f)
+        assertThat(tokens.library.artistAlbums.portrait.spacing.value).isEqualTo(8f)
+    }
+
+    @Test
+    fun `a spacing step at the renderable bound writes nothing`() = runTest {
+        val graph = graph(
+            document = midDocument.copy(
+                pages = midDocument.pages.copy(
+                    albumTracks = StyleListLayout(
+                        spacingDp = OrientationPair(portrait = 8f, landscape = 64f),
+                    ),
+                ),
+            ),
+        )
+        val state = loadedLibrary(graph)
+        val row = state.spacingRows.first { it.list == LibraryList.ALBUM_TRACKS }
+        assertThat(row.canStep(StyleEditorLibraryOrientation.LANDSCAPE, 1)).isFalse()
+
+        graph.viewModel.stepLibrarySpacing(
+            LibraryList.ALBUM_TRACKS,
+            StyleEditorLibraryOrientation.LANDSCAPE,
+            1,
+        )
+
+        settledLibrary(graph) { it.pending.not() && it.failure == null }
+        assertThat(graph.writes.count).isEqualTo(0)
+        assertThat(stored(graph, "mid").pages.albumTracks.spacingDp.landscape).isEqualTo(64f)
+    }
+
+    @Test
+    fun `a header thumbnail write offers only its field reset and restores the base`() = runTest {
+        val graph = graph()
+        loadedLibrary(graph)
+
+        graph.viewModel.setHeaderThumbnail(
+            StyleEditorLibraryHeader.ALBUM,
+            HeaderThumbnailStyle.CIRCLE,
+        )
+
+        val state = settledLibrary(graph) { it.headerThumbnails.album == HeaderThumbnailStyle.CIRCLE }
+        assertThat(state.failure).isNull()
+        assertThat(stored(graph, "mid").pages.headerThumbnails.album)
+            .isEqualTo(HeaderThumbnailStyle.CIRCLE)
+        assertThat(state.canReset(StyleEditorLibraryResetField.HeaderThumbnail(StyleEditorLibraryHeader.ALBUM)))
+            .isTrue()
+        assertThat(state.canReset(StyleEditorLibraryResetField.HeaderThumbnail(StyleEditorLibraryHeader.ARTIST)))
+            .isFalse()
+
+        graph.viewModel.resetLibraryField(
+            StyleEditorLibraryResetField.HeaderThumbnail(StyleEditorLibraryHeader.ALBUM),
+        )
+
+        val reset = settledLibrary(graph) {
+            it.headerThumbnails.album == HeaderThumbnailStyle.ROUNDED
+        }
+        assertThat(reset.failure).isNull()
+        assertThat(stored(graph, "mid").pages.headerThumbnails.album)
+            .isEqualTo(HeaderThumbnailStyle.ROUNDED)
+        assertThat(graph.writes.count).isEqualTo(2)
+    }
+
+    @Test
+    fun `collapsed chrome and song info writes each reset their own field`() = runTest {
+        val graph = graph()
+        loadedLibrary(graph)
+
+        graph.viewModel.setLibraryCollapsed(
+            StyleEditorLibraryCollapsedSection.ARTIST_ALBUMS,
+            true,
+        )
+        settledLibrary(graph) { it.collapsed.artistAlbums }
+        graph.viewModel.setLibraryShowItemCount(false)
+        settledLibrary(graph) { !it.showItemCount }
+        graph.viewModel.setLibrarySongInfo(listOf(RowInfoField.CODEC, RowInfoField.BITRATE))
+        val state = settledLibrary(graph) {
+            it.songInfo == listOf(RowInfoField.CODEC, RowInfoField.BITRATE)
+        }
+        assertThat(state.failure).isNull()
+        assertThat(state.collapsed.artistSongs).isFalse()
+        assertThat(state.canReset(StyleEditorLibraryResetField.Collapsed(StyleEditorLibraryCollapsedSection.ARTIST_ALBUMS)))
+            .isTrue()
+        assertThat(state.canReset(StyleEditorLibraryResetField.ShowItemCount)).isTrue()
+        assertThat(state.canReset(StyleEditorLibraryResetField.SongInfo)).isTrue()
+
+        graph.viewModel.resetLibraryField(StyleEditorLibraryResetField.SongInfo)
+        val afterSongReset = settledLibrary(graph) { it.songInfo.isEmpty() }
+        assertThat(afterSongReset.failure).isNull()
+        val storedAfterSongReset = stored(graph, "mid")
+        assertThat(storedAfterSongReset.pages.metadata.songInfo).isEmpty()
+        assertThat(storedAfterSongReset.pages.collapsed.artistAlbums).isTrue()
+        assertThat(storedAfterSongReset.pages.chrome.showItemCount).isFalse()
+
+        graph.viewModel.resetLibraryScreen()
+        val afterLibraryReset = settledLibrary(graph) { !it.canResetLibrary }
+        assertThat(afterLibraryReset.failure).isNull()
+        assertThat(stored(graph, "mid").pages).isEqualTo(betaDocument.pages)
+    }
+
+    @Test
+    fun `duplicate and over-limit song info writes are refused without a write`() = runTest {
+        val graph = graph()
+        loadedLibrary(graph)
+
+        graph.viewModel.setLibrarySongInfo(listOf(RowInfoField.CODEC, RowInfoField.CODEC))
+
+        val duplicate = settledLibrary(graph) { it.failure != null }
+        assertThat(duplicate.failure?.kind).isEqualTo(StyleEditorCommandKind.SET_LIBRARY_SONG_INFO)
+        assertThat(duplicate.failure?.message).contains("only once")
+        assertThat(graph.writes.count).isEqualTo(0)
+
+        graph.viewModel.setLibrarySongInfo(
+            listOf(RowInfoField.CODEC, RowInfoField.BITRATE, RowInfoField.YEAR),
+        )
+
+        val overLimit = settledLibrary(graph) { it.failure?.message?.contains("at most two") == true }
+        assertThat(overLimit.failure?.kind).isEqualTo(StyleEditorCommandKind.SET_LIBRARY_SONG_INFO)
+        assertThat(graph.writes.count).isEqualTo(0)
+        assertThat(stored(graph, "mid").pages.metadata.songInfo).isEmpty()
+    }
+
+    @Test
+    fun `a library edit on a built-in copies it first and leaves the built-in untouched`() = runTest {
+        val graph = graph(pointer = "alpha")
+        loadedLibrary(graph)
+
+        graph.viewModel.setHeaderThumbnail(
+            StyleEditorLibraryHeader.ALBUM,
+            HeaderThumbnailStyle.SQUARE,
+        )
+
+        val activeId = withTimeout(5_000) {
+            graph.store.activeId.first { it != null && it != "alpha" }
+        }
+        assertThat(activeId).isNotNull()
+        val copy = stored(graph, checkNotNull(activeId))
+        assertThat(copy.name).isEqualTo("Alpha copy")
+        assertThat(copy.pages.headerThumbnails.album).isEqualTo(HeaderThumbnailStyle.SQUARE)
+        assertThat(stored(graph, "alpha").pages.headerThumbnails.album)
+            .isEqualTo(HeaderThumbnailStyle.ROUNDED)
+        assertThat(graph.writes.count).isAtLeast(2)
+
+        graph.viewModel.setLibraryCollapsed(
+            StyleEditorLibraryCollapsedSection.ARTIST_ALBUMS,
+            true,
+        )
+        val afterSecond = settledLibrary(graph) { it.collapsed.artistAlbums }
+        assertThat(afterSecond.failure).isNull()
+        assertThat(stored(graph, checkNotNull(activeId)).pages.collapsed.artistAlbums).isTrue()
+        assertThat(stored(graph, "alpha").pages.collapsed.artistAlbums).isFalse()
+    }
+
+    @Test
+    fun `no-op library writes and resets leave the document and undo untouched`() = runTest {
+        val graph = graph(document = midDocument.copy(pages = betaDocument.pages))
+        val state = loadedLibrary(graph)
+        assertThat(state.canResetLibrary).isFalse()
+        val undoBefore = graph.viewModel.sessionUndoCount.value
+
+        graph.viewModel.setHeaderThumbnail(
+            StyleEditorLibraryHeader.ALBUM,
+            HeaderThumbnailStyle.ROUNDED,
+        )
+        graph.viewModel.setLibraryCollapsed(
+            StyleEditorLibraryCollapsedSection.ARTIST_ALBUMS,
+            false,
+        )
+        graph.viewModel.setLibraryShowItemCount(true)
+        graph.viewModel.setLibrarySongInfo(emptyList())
+        graph.viewModel.resetLibraryField(
+            StyleEditorLibraryResetField.HeaderThumbnail(StyleEditorLibraryHeader.ALBUM),
+        )
+        graph.viewModel.resetLibraryScreen()
+
+        val after = withTimeout(5_000) {
+            graph.viewModel.libraryState.first { !it.pending }
+        }
+        assertThat(after.failure).isNull()
+        assertThat(graph.writes.count).isEqualTo(0)
+        assertThat(graph.viewModel.sessionUndoCount.value).isEqualTo(undoBefore)
+    }
+
+    @Test
+    fun `spacing collapsed chrome and song info writes are stale after external edits`() = runTest {
+        assertLibraryWriteIsStale(
+            external = midDocument.copy(
+                pages = midDocument.pages.copy(
+                    albumTracks = StyleListLayout(
+                        spacingDp = OrientationPair(portrait = 9f, landscape = 8f),
+                    ),
+                ),
+            ),
+            expectedKind = StyleEditorCommandKind.SET_LIBRARY_SPACING,
+        ) { viewModel ->
+            viewModel.stepLibrarySpacing(
+                LibraryList.ALBUM_TRACKS,
+                StyleEditorLibraryOrientation.PORTRAIT,
+                1,
+            )
+        }
+        val unrelatedEdit = midDocument.copy(
+            pages = midDocument.pages.copy(
+                albums = StyleListLayout(
+                    columns = OrientationPair(portrait = 3, landscape = 6),
+                ),
+            ),
+        )
+        assertLibraryWriteIsStale(
+            external = unrelatedEdit,
+            expectedKind = StyleEditorCommandKind.SET_LIBRARY_COLLAPSED,
+        ) { viewModel ->
+            viewModel.setLibraryCollapsed(
+                StyleEditorLibraryCollapsedSection.ARTIST_ALBUMS,
+                true,
+            )
+        }
+        assertLibraryWriteIsStale(
+            external = unrelatedEdit,
+            expectedKind = StyleEditorCommandKind.SET_LIBRARY_ITEM_COUNT,
+        ) { viewModel ->
+            viewModel.setLibraryShowItemCount(false)
+        }
+        assertLibraryWriteIsStale(
+            external = unrelatedEdit,
+            expectedKind = StyleEditorCommandKind.SET_LIBRARY_SONG_INFO,
+        ) { viewModel ->
+            viewModel.setLibrarySongInfo(listOf(RowInfoField.CODEC))
+        }
+    }
+
+    @Test
+    fun `a new library field write is stale after an external edit between observation and click`() =
+        runTest {
+            val graph = graph()
+            loadedLibrary(graph)
+            val external = midDocument.copy(
+                pages = midDocument.pages.copy(
+                    headerThumbnails = StyleHeaderThumbnails(album = HeaderThumbnailStyle.SQUARE),
+                ),
+            )
+            val externalText = text(external)
+            val file = File(stylesDir(), "mid.json")
+            file.writeText(externalText, Charsets.UTF_8)
+            val writesBefore = graph.writes.count
+
+            graph.viewModel.setHeaderThumbnail(
+                StyleEditorLibraryHeader.ALBUM,
+                HeaderThumbnailStyle.CIRCLE,
+            )
+
+            val state = withTimeout(5_000) {
+                graph.viewModel.libraryState.first { !it.pending && it.failure != null }
+            }
+            assertThat(state.failure?.kind)
+                .isEqualTo(StyleEditorCommandKind.SET_LIBRARY_HEADER_THUMBNAIL)
+            assertThat(state.failure?.message).contains("style changed")
+            assertThat(file.readText(Charsets.UTF_8)).isEqualTo(externalText)
+            assertThat(graph.writes.count).isEqualTo(writesBefore)
+        }
 }

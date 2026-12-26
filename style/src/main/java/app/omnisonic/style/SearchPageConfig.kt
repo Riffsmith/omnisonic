@@ -16,7 +16,7 @@ enum class FilterChipLayout { SINGLE_LINE, WRAPPED }
  */
 data class SearchPageConfig(
     val chipLayout: FilterChipLayout = FilterChipLayout.SINGLE_LINE,
-    val autofocusOnEntry: Boolean = true,
+    val autofocusOnEntry: Boolean = false,
     val showRecentSearches: Boolean = true,
 ) {
 
@@ -25,7 +25,7 @@ data class SearchPageConfig(
     companion object {
 
         const val DEFAULT_JSON =
-            """{"chipLayout":"SINGLE_LINE","autofocusOnEntry":true,"showRecentSearches":true}"""
+            """{"chipLayout":"SINGLE_LINE","autofocusOnEntry":false,"showRecentSearches":true}"""
 
         val DEFAULT: SearchPageConfig = SearchPageConfig()
 

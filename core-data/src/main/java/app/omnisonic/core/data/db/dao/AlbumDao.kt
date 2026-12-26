@@ -108,6 +108,16 @@ interface AlbumDao {
         """
         SELECT * FROM albums
         WHERE instr(',' || :excludedProviderIdsCsv || ',', ',' || providerId || ',') = 0
+            AND (
+                NOT EXISTS (
+                    SELECT 1 FROM songs
+                    WHERE songs.albumId = albums.id AND songs.missingOnServer = 1
+                )
+                OR EXISTS (
+                    SELECT 1 FROM songs
+                    WHERE songs.albumId = albums.id AND songs.missingOnServer = 0
+                )
+            )
         ORDER BY COALESCE(sortTitle, title) COLLATE NOCASE, title COLLATE NOCASE, id
         LIMIT :limit OFFSET :offset
         """,
@@ -121,6 +131,16 @@ interface AlbumDao {
         """
         SELECT COUNT(*) FROM albums
         WHERE instr(',' || :excludedProviderIdsCsv || ',', ',' || providerId || ',') = 0
+            AND (
+                NOT EXISTS (
+                    SELECT 1 FROM songs
+                    WHERE songs.albumId = albums.id AND songs.missingOnServer = 1
+                )
+                OR EXISTS (
+                    SELECT 1 FROM songs
+                    WHERE songs.albumId = albums.id AND songs.missingOnServer = 0
+                )
+            )
         """,
     )
     suspend fun countAlbumsRaw(excludedProviderIdsCsv: String): Int
@@ -144,6 +164,16 @@ interface AlbumDao {
         SELECT DISTINCT albums.* FROM albums
         JOIN album_artists ON album_artists.albumId = albums.id AND album_artists.artistId = :artistId
         WHERE instr(',' || :excludedProviderIdsCsv || ',', ',' || albums.providerId || ',') = 0
+            AND (
+                NOT EXISTS (
+                    SELECT 1 FROM songs
+                    WHERE songs.albumId = albums.id AND songs.missingOnServer = 1
+                )
+                OR EXISTS (
+                    SELECT 1 FROM songs
+                    WHERE songs.albumId = albums.id AND songs.missingOnServer = 0
+                )
+            )
         ORDER BY COALESCE(albums.sortTitle, albums.title) COLLATE NOCASE, albums.title COLLATE NOCASE, albums.id
         LIMIT :limit OFFSET :offset
         """,

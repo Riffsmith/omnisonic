@@ -73,8 +73,6 @@ private class FakeOmniPlayer : OmniPlayer {
     override fun setDuckLinear(multiplier: Float) = Unit
     override fun setMono(enabled: Boolean) = Unit
     override fun setPeq(config: PeqConfig?) = Unit
-    override fun fadePause() = Unit
-    override fun fadeResume() = Unit
     override fun applyEngineConfig(config: EngineConfig) = Unit
 
     override fun setStreamResolver(resolver: StreamResolver) = Unit
@@ -228,6 +226,27 @@ class QueuePlayerImplTest {
         val g = newFixture()
         g.queue.setQueue(listOf(entry(1), entry(2), entry(3)), startEntriesIndex = -4)
         assertThat(g.playerFake.played.single().entry.queueItemId).isEqualTo(1L)
+    }
+
+    @Test
+    fun `setQueue with startShuffled starts at the unanchored shuffle head`() {
+        val f = newFixture()
+        val entries = listOf(entry(1), entry(2), entry(3), entry(4))
+        f.queue.setQueue(entries, startEntriesIndex = 2, startShuffled = true)
+
+        val state = f.queue.state.value
+        val shuffle = checkNotNull(state.shuffle)
+        val expectedOrder = ShuffleOrders.shuffled(4, shuffle.seed, startIndex = -1)
+        assertThat(shuffle.order).isEqualTo(expectedOrder)
+        assertThat(shuffle.order.first()).isNotEqualTo(2)
+        assertThat(state.playIndex).isEqualTo(0)
+        val expectedId = entries[expectedOrder.first()].queueItemId
+        assertThat(state.currentEntry?.queueItemId).isEqualTo(expectedId)
+        assertThat(f.playerFake.played.single().entry.queueItemId).isEqualTo(expectedId)
+
+        f.queue.skipNext(true)
+        assertThat(f.playerFake.played.last().entry.queueItemId)
+            .isEqualTo(entries[expectedOrder[1]].queueItemId)
     }
 
     @Test
@@ -1382,5 +1401,58 @@ class QueuePlayerImplTest {
         assertThat(f.playerFake.played.last().stream.startPositionMs).isEqualTo(0L)
         assertThat(f.queue.state.value.currentEntry?.queueItemId).isEqualTo(2L)
         assertThat(f.bus.emitted.trackChanges().last().cause).isEqualTo(TrackChangeCause.REPLAN)
+    }
+
+    @Test
+    fun `transport pause cancels a pending start and replay starts it on resume`() {
+        val resolver = GatedResolver()
+        val f = newFixture(resolver)
+        resolver.gate = CompletableDeferred()
+        f.queue.setQueue(listOf(entry(1)))
+        assertThat(f.playerFake.played).isEmpty()
+
+        val needsReplay = f.queue.setTransportPaused(true)
+        resolver.gate!!.complete(Unit)
+
+        assertThat(needsReplay).isTrue()
+        assertThat(f.playerFake.played).isEmpty()
+        assertThat(f.queue.state.value.currentEntry?.queueItemId).isEqualTo(1L)
+
+        f.queue.setTransportPaused(false)
+        f.queue.replayCurrent()
+
+        assertThat(f.playerFake.played).hasSize(1)
+        assertThat(f.playerFake.played.single().entry.queueItemId).isEqualTo(1L)
+    }
+
+    @Test
+    fun `transport pause cancels a pending replan and keeps the loaded stream`() {
+        val resolver = GatedResolver()
+        val f = newFixture(resolver)
+        f.queue.setQueue(listOf(entry(1, 200_000)))
+        assertThat(f.playerFake.played).hasSize(1)
+        f.queue.onPositionTick(42_000)
+
+        resolver.gate = CompletableDeferred()
+        f.queue.replanCurrentStream()
+        val needsReplay = f.queue.setTransportPaused(true)
+        resolver.gate!!.complete(Unit)
+
+        assertThat(needsReplay).isFalse()
+        assertThat(f.playerFake.played).hasSize(1)
+        assertThat(f.queue.state.value.positionMs).isEqualTo(42_000L)
+    }
+
+    @Test
+    fun `engine error while transport is paused does not advance or start playback`() {
+        val f = newFixture()
+        f.queue.setQueue(listOf(entry(1, 200_000), entry(2, 200_000)))
+        assertThat(f.playerFake.played).hasSize(1)
+
+        f.queue.setTransportPaused(true)
+        f.queue.onEngineError()
+
+        assertThat(f.playerFake.played).hasSize(1)
+        assertThat(f.queue.state.value.currentEntry?.queueItemId).isEqualTo(1L)
     }
 }

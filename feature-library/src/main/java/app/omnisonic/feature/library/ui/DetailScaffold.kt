@@ -41,11 +41,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import app.omnisonic.core.data.db.entity.PlaylistEntryEntity
 import app.omnisonic.core.data.db.entity.SongEntity
 import app.omnisonic.core.data.downloads.DownloadDestination
+import app.omnisonic.core.model.style.HeaderThumbnailStyle
 import app.omnisonic.feature.library.R
 import app.omnisonic.feature.library.downloads.LibraryDownloadNotice
 import app.omnisonic.feature.library.browse.BrowseUiState
 import app.omnisonic.provider.api.CoverImageKey
 import app.omnisonic.style.OmnisonicTheme
+import app.omnisonic.style.ResolvedListGeometry
 import kotlinx.coroutines.delay
 
 /** Header download entry points; null on screens that do not offer downloads. */
@@ -83,10 +85,16 @@ internal fun DetailHeader(
     meta: String?,
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
+    headerThumbnail: HeaderThumbnailStyle = HeaderThumbnailStyle.ROUNDED,
     downloadActions: DetailDownloadActionsUi? = null,
     modifier: Modifier = Modifier,
 ) {
     val tokens = OmnisonicTheme.tokens
+    val thumbnail = headerThumbnailGeometry(
+        style = headerThumbnail,
+        coverCorner = tokens.shapes.cover,
+        artSize = tokens.imagery.detailArtSize,
+    )
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -95,12 +103,15 @@ internal fun DetailHeader(
                 vertical = tokens.spacing.md,
             ),
         ) {
-            CoverImage(
-                cover = cover,
-                contentDescription = null,
-                modifier = Modifier.size(tokens.imagery.detailArtSize),
-            )
-            Spacer(Modifier.width(tokens.spacing.lg))
+            if (thumbnail.visible) {
+                CoverImage(
+                    cover = cover,
+                    contentDescription = null,
+                    cornerRadius = thumbnail.cornerRadius,
+                    modifier = Modifier.size(tokens.imagery.detailArtSize),
+                )
+                Spacer(Modifier.width(tokens.spacing.lg))
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
@@ -252,8 +263,8 @@ private fun DetailActionButton(
 }
 
 @Composable
-internal fun DetailLoadingBody() {
-    TrackPlaceholders()
+internal fun DetailLoadingBody(geometry: ResolvedListGeometry? = null) {
+    TrackPlaceholders(geometry = geometry)
 }
 
 /** Deleted on the server (UI_SPEC.md §3.5 empty state): friendly copy + back. */
@@ -337,8 +348,12 @@ internal fun DetailMessageBody(
 
 /** Static placeholder rows for a loading detail body (not scrollable by itself). */
 @Composable
-internal fun TrackPlaceholders(modifier: Modifier = Modifier) {
+internal fun TrackPlaceholders(
+    modifier: Modifier = Modifier,
+    geometry: ResolvedListGeometry? = null,
+) {
     val tokens = OmnisonicTheme.tokens
+    val rowSpacing = geometry?.spacing ?: tokens.spacing.sm
     Column(modifier = modifier.fillMaxSize()) {
         repeat(PLACEHOLDER_ROW_COUNT) {
             Row(
@@ -348,7 +363,7 @@ internal fun TrackPlaceholders(modifier: Modifier = Modifier) {
                     .heightIn(min = tokens.layout.listRowMinHeight)
                     .padding(
                         horizontal = tokens.layout.pagePadding,
-                        vertical = tokens.spacing.sm,
+                        vertical = rowSpacing,
                     ),
             ) {
                 Box(
@@ -399,6 +414,7 @@ private fun Modifier.detailPlaceholderBackground(): Modifier {
 @Composable
 internal fun TrackListBody(
     content: BrowseUiState.Content<SongEntity>,
+    geometry: ResolvedListGeometry,
     onPlayFrom: (Int) -> Unit,
     onLoadMore: () -> Unit,
     songActions: SongDownloadActionsUi? = null,
@@ -415,6 +431,7 @@ internal fun TrackListBody(
         itemsIndexed(content.items, key = { _, song -> song.id }) { index, song ->
             TrackRow(
                 song = song,
+                geometry = geometry,
                 onClick = { onPlayFrom(index) },
                 downloadActions = songActions,
             )
@@ -434,6 +451,7 @@ internal fun TrackListBody(
 @Composable
 internal fun TrackRow(
     song: SongEntity,
+    geometry: ResolvedListGeometry,
     onClick: () -> Unit,
     downloadActions: SongDownloadActionsUi? = null,
 ) {
@@ -444,7 +462,7 @@ internal fun TrackRow(
             .fillMaxWidth()
             .heightIn(min = tokens.layout.listRowMinHeight)
             .clickable(onClick = onClick)
-            .padding(vertical = tokens.spacing.sm),
+            .padding(vertical = geometry.spacing),
     ) {
         CoverImage(
             cover = song.imagePath?.let { CoverImageKey(song.providerId, it) },
@@ -460,9 +478,9 @@ internal fun TrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            song.displayArtist?.let { artist ->
+            songRowSubtitle(song, tokens.library.metadata.songInfo)?.let { subtitle ->
                 Text(
-                    text = artist,
+                    text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -525,6 +543,7 @@ private fun SongDownloadMenu(
 @Composable
 internal fun EntryListBody(
     content: BrowseUiState.Content<PlaylistEntryEntity>,
+    geometry: ResolvedListGeometry,
     onPlayFrom: (Int) -> Unit,
     onLoadMore: () -> Unit,
     songActions: SongDownloadActionsUi? = null,
@@ -541,6 +560,7 @@ internal fun EntryListBody(
         itemsIndexed(content.items, key = { _, entry -> entry.id }) { index, entry ->
             EntryRow(
                 entry = entry,
+                geometry = geometry,
                 onClick = { onPlayFrom(index) },
                 downloadActions = songActions,
             )
@@ -560,6 +580,7 @@ internal fun EntryListBody(
 @Composable
 internal fun EntryRow(
     entry: PlaylistEntryEntity,
+    geometry: ResolvedListGeometry,
     onClick: () -> Unit,
     downloadActions: SongDownloadActionsUi? = null,
 ) {
@@ -570,7 +591,7 @@ internal fun EntryRow(
             .fillMaxWidth()
             .heightIn(min = tokens.layout.listRowMinHeight)
             .clickable(onClick = onClick)
-            .padding(vertical = tokens.spacing.sm),
+            .padding(vertical = geometry.spacing),
     ) {
         CoverImage(
             cover = entry.imagePath?.let { CoverImageKey(entry.providerId, it) },

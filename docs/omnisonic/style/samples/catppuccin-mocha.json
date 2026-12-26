@@ -1,0 +1,549 @@
+{
+  "schemaVersion": 4,
+  "id": "catppuccin-mocha",
+  "name": "Catppuccin Mocha",
+  "app": {
+    "colorSource": "SEED",
+    "seedColor": "#CBA6F7",
+    "darkMode": "DARK",
+    "colorPalette": "FIDELITY",
+    "colorContrast": "STANDARD",
+    "cornerScale": "LARGE",
+    "fontFamilies": {
+      "title": null,
+      "body": null,
+      "lyrics": null,
+      "nav": null
+    },
+    "effects": {
+      "quality": "AUTO",
+      "progressiveBlur": "AUTO",
+      "overlayAlpha": 0.35,
+      "legibilityShield": true,
+      "artColorFollowing": false,
+      "audioReactive": false,
+      "tiltParallax": false,
+      "tiltParallaxMaxOffsetDp": 12
+    }
+  },
+  "home": {
+    "sections": [
+      {
+        "section": "RECENTLY_PLAYED",
+        "visible": true
+      },
+      {
+        "section": "FAVORITES",
+        "visible": true
+      },
+      {
+        "section": "RECENTLY_ADDED",
+        "visible": true
+      },
+      {
+        "section": "MOST_PLAYED",
+        "visible": true
+      }
+    ]
+  },
+  "pages": {
+    "albums": {
+      "columns": {
+        "portrait": 2,
+        "landscape": 5
+      },
+      "spacingDp": {
+        "portrait": 10,
+        "landscape": 12
+      }
+    },
+    "artists": {
+      "columns": {
+        "portrait": 2,
+        "landscape": 5
+      },
+      "spacingDp": {
+        "portrait": 10,
+        "landscape": 12
+      }
+    },
+    "genres": {
+      "columns": {
+        "portrait": 2,
+        "landscape": 5
+      },
+      "spacingDp": {
+        "portrait": 10,
+        "landscape": 12
+      }
+    },
+    "songs": {
+      "columns": {
+        "portrait": 3,
+        "landscape": 5
+      },
+      "spacingDp": {
+        "portrait": 8,
+        "landscape": 8
+      }
+    },
+    "playlists": {
+      "columns": {
+        "portrait": 2,
+        "landscape": 5
+      },
+      "spacingDp": {
+        "portrait": 10,
+        "landscape": 12
+      }
+    },
+    "albumTracks": {
+      "columns": {
+        "portrait": 3,
+        "landscape": 5
+      },
+      "spacingDp": {
+        "portrait": 6,
+        "landscape": 6
+      }
+    },
+    "artistAlbums": {
+      "columns": {
+        "portrait": 3,
+        "landscape": 5
+      },
+      "spacingDp": {
+        "portrait": 12,
+        "landscape": 12
+      }
+    },
+    "artistSongs": {
+      "columns": {
+        "portrait": 3,
+        "landscape": 5
+      },
+      "spacingDp": {
+        "portrait": 6,
+        "landscape": 6
+      }
+    },
+    "genreSongs": {
+      "columns": {
+        "portrait": 3,
+        "landscape": 5
+      },
+      "spacingDp": {
+        "portrait": 6,
+        "landscape": 6
+      }
+    },
+    "playlistTracks": {
+      "columns": {
+        "portrait": 3,
+        "landscape": 5
+      },
+      "spacingDp": {
+        "portrait": 6,
+        "landscape": 6
+      }
+    },
+    "headerThumbnails": {
+      "album": "ROUNDED",
+      "artist": "CIRCLE",
+      "genre": "ROUNDED",
+      "playlist": "ROUNDED"
+    },
+    "collapsed": {
+      "artistAlbums": false,
+      "artistSongs": false
+    },
+    "chrome": {
+      "showItemCount": true
+    },
+    "metadata": {
+      "songInfo": [
+        "YEAR",
+        "GENRE"
+      ]
+    }
+  },
+  "nowPlaying": {
+    "compact": {
+      "blocks": [
+        {
+          "kind": "ARTWORK",
+          "visible": true
+        },
+        {
+          "kind": "TITLE",
+          "visible": true
+        },
+        {
+          "kind": "SUBTITLE",
+          "visible": true
+        },
+        {
+          "kind": "CONTROLS",
+          "visible": true
+        },
+        {
+          "kind": "PROGRESS",
+          "visible": true
+        }
+      ],
+      "buttons": [
+        {
+          "action": "PREVIOUS",
+          "style": "DEFAULT",
+          "size": "MEDIUM"
+        },
+        {
+          "action": "PLAY_PAUSE",
+          "style": "FILLED",
+          "size": "MEDIUM"
+        },
+        {
+          "action": "NEXT",
+          "style": "DEFAULT",
+          "size": "MEDIUM"
+        }
+      ],
+      "text": {
+        "title": {
+          "template": "%title%",
+          "alignment": "START",
+          "maxLines": 1
+        },
+        "subtitle": {
+          "template": "%artist% · %album%",
+          "alignment": "START",
+          "maxLines": 1
+        }
+      },
+      "progress": {
+        "appearance": "HAIRLINE",
+        "heightDp": 3,
+        "showRemainingTime": false,
+        "color": {
+          "role": "CUSTOM",
+          "customHex": "#CBA6F7"
+        },
+        "invertColors": false
+      },
+      "topBar": {
+        "text": {
+          "title": {
+            "template": "%title%",
+            "alignment": "START",
+            "maxLines": 1
+          },
+          "subtitle": {
+            "template": "%artist%",
+            "alignment": "START",
+            "maxLines": 1
+          }
+        }
+      },
+      "geometry": {
+        "size": "DEFAULT",
+        "margins": {
+          "top": 4,
+          "start": 8,
+          "end": 8,
+          "bottom": 4
+        },
+        "cornerRadiusDp": 20,
+        "leftHanded": false
+      },
+      "thumbnail": {
+        "shape": "ROUNDED",
+        "cornerPercent": 25,
+        "clickTogglesPlayPause": true,
+        "showPauseButton": false,
+        "rotation": "NONE"
+      },
+      "seek": {
+        "backSeconds": 10,
+        "forwardSeconds": 30
+      },
+      "buttonColor": {
+        "role": "CUSTOM",
+        "customHex": "#B4BEFE"
+      }
+    },
+    "expanded": {
+      "portrait": {
+        "blocks": [
+          {
+            "kind": "ARTWORK",
+            "visible": true
+          },
+          {
+            "kind": "TITLE",
+            "visible": true
+          },
+          {
+            "kind": "SUBTITLE",
+            "visible": true
+          },
+          {
+            "kind": "PROGRESS",
+            "visible": true
+          },
+          {
+            "kind": "CONTROLS",
+            "visible": true
+          },
+          {
+            "kind": "QUEUE",
+            "visible": true
+          },
+          {
+            "kind": "LYRICS",
+            "visible": true
+          }
+        ],
+        "buttons": [
+          {
+            "action": "SHUFFLE",
+            "style": "DEFAULT",
+            "size": "MEDIUM"
+          },
+          {
+            "action": "PREVIOUS",
+            "style": "DEFAULT",
+            "size": "MEDIUM"
+          },
+          {
+            "action": "PLAY_PAUSE",
+            "style": "FILLED",
+            "size": "LARGE"
+          },
+          {
+            "action": "NEXT",
+            "style": "DEFAULT",
+            "size": "MEDIUM"
+          },
+          {
+            "action": "REPEAT",
+            "style": "DEFAULT",
+            "size": "MEDIUM"
+          }
+        ],
+        "text": {
+          "title": {
+            "template": "%title%",
+            "alignment": "CENTER",
+            "maxLines": 2
+          },
+          "subtitle": {
+            "template": "%artist% · %album%",
+            "alignment": "CENTER",
+            "maxLines": 1
+          }
+        },
+        "progress": {
+          "appearance": "SLIDER",
+          "heightDp": 4,
+          "showRemainingTime": true,
+          "color": {
+            "role": "CUSTOM",
+            "customHex": "#CBA6F7"
+          },
+          "invertColors": false
+        },
+        "topBar": {
+          "text": {
+            "title": {
+              "template": "%title%",
+              "alignment": "START",
+              "maxLines": 1
+            },
+            "subtitle": {
+              "template": "%artist% · %album%",
+              "alignment": "START",
+              "maxLines": 1
+            }
+          }
+        }
+      },
+      "landscape": {
+        "blocks": [
+          {
+            "kind": "ARTWORK",
+            "visible": true
+          },
+          {
+            "kind": "TITLE",
+            "visible": true
+          },
+          {
+            "kind": "SUBTITLE",
+            "visible": true
+          },
+          {
+            "kind": "QUEUE",
+            "visible": true
+          },
+          {
+            "kind": "PROGRESS",
+            "visible": true
+          },
+          {
+            "kind": "CONTROLS",
+            "visible": true
+          },
+          {
+            "kind": "LYRICS",
+            "visible": true
+          }
+        ],
+        "buttons": [
+          {
+            "action": "SHUFFLE",
+            "style": "DEFAULT",
+            "size": "MEDIUM"
+          },
+          {
+            "action": "PREVIOUS",
+            "style": "DEFAULT",
+            "size": "MEDIUM"
+          },
+          {
+            "action": "PLAY_PAUSE",
+            "style": "FILLED",
+            "size": "LARGE"
+          },
+          {
+            "action": "NEXT",
+            "style": "DEFAULT",
+            "size": "MEDIUM"
+          },
+          {
+            "action": "REPEAT",
+            "style": "DEFAULT",
+            "size": "MEDIUM"
+          }
+        ],
+        "text": {
+          "title": {
+            "template": "%title%",
+            "alignment": "CENTER",
+            "maxLines": 2
+          },
+          "subtitle": {
+            "template": "%artist% · %album%",
+            "alignment": "CENTER",
+            "maxLines": 1
+          }
+        },
+        "progress": {
+          "appearance": "SLIDER",
+          "heightDp": 4,
+          "showRemainingTime": true,
+          "color": {
+            "role": "CUSTOM",
+            "customHex": "#CBA6F7"
+          },
+          "invertColors": false
+        },
+        "topBar": {
+          "text": {
+            "title": {
+              "template": "%title%",
+              "alignment": "START",
+              "maxLines": 1
+            },
+            "subtitle": {
+              "template": "%artist% · %album%",
+              "alignment": "START",
+              "maxLines": 1
+            }
+          }
+        }
+      }
+    },
+    "background": {
+      "extent": "FULL_SCREEN",
+      "layers": [
+        {
+          "kind": "ALBUM_ART",
+          "scale": 1.15,
+          "alpha": 1,
+          "blend": "NORMAL"
+        },
+        {
+          "kind": "BLUR",
+          "radiusDp": 64,
+          "extent": "FULL_SCREEN",
+          "alpha": 0.75,
+          "blend": "NORMAL"
+        },
+        {
+          "kind": "GRADIENT",
+          "anchor": "TOP_AND_BOTTOM",
+          "startColor": "SURFACE_CONTAINER",
+          "endColor": "BACKGROUND",
+          "artTint": 0.15,
+          "alpha": 0.65,
+          "blend": "NORMAL"
+        },
+        {
+          "kind": "VIGNETTE",
+          "strength": 0.4,
+          "alpha": 0.7,
+          "blend": "MULTIPLY"
+        },
+        {
+          "kind": "GRAIN",
+          "density": 0.2,
+          "alpha": 0.25,
+          "blend": "OVERLAY"
+        }
+      ]
+    }
+  },
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "HOME",
+        "visible": true
+      },
+      {
+        "tab": "LIBRARY",
+        "visible": true
+      },
+      {
+        "tab": "SEARCH",
+        "visible": true
+      },
+      {
+        "tab": "SETTINGS",
+        "visible": true
+      }
+    ],
+    "type": {
+      "portrait": "BOTTOM_BAR",
+      "landscape": "NAVIGATION_RAIL"
+    },
+    "inverted": false,
+    "transparency": 0.15,
+    "floatingBar": {
+      "enabled": true,
+      "fullWidth": false,
+      "horizontalPaddingDp": 16
+    },
+    "statusBar": {
+      "enabled": true,
+      "transparency": 0
+    },
+    "navigationBar": {
+      "enabled": true,
+      "transparency": 0
+    },
+    "settingsShortcut": {
+      "home": false,
+      "library": false
+    }
+  }
+}

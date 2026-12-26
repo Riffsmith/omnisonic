@@ -131,6 +131,8 @@ class StyleImportServiceTest {
         val imported = result as StyleImportResult.Imported
         assertThat(imported.origin).isEqualTo(StyleImportOrigin.CONVERTED)
         assertThat(imported.warnings).isNotEmpty()
+        val stored = graph.repository.read(imported.styleId) as StyleReadResult.Loaded
+        assertThat(stored.document.schemaVersion).isEqualTo(4)
         assertThat(graph.store.activeId.first()).isNull()
     }
 
@@ -152,7 +154,7 @@ class StyleImportServiceTest {
     fun `a future schema version is rejected with the version and writes nothing`() = runTest {
         val graph = graph()
         val canonical = text(StyleDocument(id = "future", name = "Future"))
-        val future = canonical.replace("\"schemaVersion\": 1", "\"schemaVersion\": 7")
+        val future = canonical.replace("\"schemaVersion\": 4", "\"schemaVersion\": 7")
         assertThat(future).isNotEqualTo(canonical)
 
         val result = graph.service.importText(future)

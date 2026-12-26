@@ -24,18 +24,36 @@ import app.omnisonic.core.data.style.StyleSection
 import app.omnisonic.core.data.style.isOwnershipRefusal
 import app.omnisonic.core.data.style.styleRevisionOf
 import app.omnisonic.core.model.style.ColorContrast
+import app.omnisonic.core.model.style.CompactPlayerSize
 import app.omnisonic.core.model.style.ColorPalette
 import app.omnisonic.core.model.style.ColorSource
 import app.omnisonic.core.model.style.CornerRoundness
+import app.omnisonic.core.model.style.HeaderThumbnailStyle
 import app.omnisonic.core.model.style.HomeSection
+import app.omnisonic.core.model.style.NavTab
+import app.omnisonic.core.model.style.NavigationType
 import app.omnisonic.core.model.style.NowPlayingBlockKind
 import app.omnisonic.core.model.style.QualityTier
+import app.omnisonic.core.model.style.RowInfoField
 import app.omnisonic.core.model.style.StyleApp
+import app.omnisonic.core.model.style.StyleColorChoice
+import app.omnisonic.core.model.style.StyleColorRole
+import app.omnisonic.core.model.style.StyleCompactGeometry
+import app.omnisonic.core.model.style.StyleCompactPlayer
 import app.omnisonic.core.model.style.StyleDocument
 import app.omnisonic.core.model.style.StyleFontFamilies
+import app.omnisonic.core.model.style.StyleInsets
+import app.omnisonic.core.model.style.StyleNavigation
+import app.omnisonic.core.model.style.StylePages
+import app.omnisonic.core.model.style.StyleSeek
 import app.omnisonic.core.model.style.StyleTemplatePlaceholder
+import app.omnisonic.core.model.style.StyleThumbnail
+import app.omnisonic.core.model.style.ThumbnailRotation
+import app.omnisonic.core.model.style.ThumbnailShape
+import app.omnisonic.core.model.style.navigationSemanticIssues
 import app.omnisonic.core.model.style.nowPlayingSemanticIssues
 import app.omnisonic.style.ColorSeed
+import app.omnisonic.style.CompactPlayerCapabilities
 import app.omnisonic.style.DefaultStyleTokens
 import app.omnisonic.style.ObservableStyleTokenSource
 import app.omnisonic.style.StyleTokenResolver
@@ -43,6 +61,7 @@ import app.omnisonic.style.LibraryList
 import app.omnisonic.style.StyleTokens
 import app.omnisonic.style.columnsFor
 import app.omnisonic.style.resolveHomeLayout
+import app.omnisonic.style.spacingFor
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -129,6 +148,17 @@ enum class StyleEditorCommandKind {
     MOVE_SECTION,
     SET_SECTION_VISIBLE,
     SET_LIBRARY_COLUMNS,
+    SET_LIBRARY_SPACING,
+    SET_LIBRARY_HEADER_THUMBNAIL,
+    SET_LIBRARY_COLLAPSED,
+    SET_LIBRARY_ITEM_COUNT,
+    SET_LIBRARY_SONG_INFO,
+    RESET_LIBRARY_FIELD,
+    RESET_LIBRARY,
+    SET_SHOW_REMAINING_TIME,
+    RESET_SHOW_REMAINING_TIME,
+    EDIT_NAVIGATION,
+    RESET_NAVIGATION,
 }
 
 /** What the confirmation dialog in front of a permanent action will do. */
@@ -257,7 +287,9 @@ class StyleEditorViewModel @Inject constructor(
     private val repository: StyleRepository,
     private val coordinator: StyleMutationCoordinator,
     // T8E2-003: document reads and writes are file I/O; they never run on Main.
-    @StyleEditorIo private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    @StyleEditorIo     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val navigationWarningPreferences: NavigationWarningPreferences =
+        InMemoryNavigationWarningPreferences(),
 ) : ViewModel() {
 
     private val session = StyleEditorSession()
@@ -410,6 +442,10 @@ class StyleEditorViewModel @Inject constructor(
 
     private val backgroundFailure = MutableStateFlow<StyleEditorBackgroundFailure?>(null)
 
+    private val compactPending = MutableStateFlow<StyleEditorCompactField?>(null)
+
+    private val compactFailure = MutableStateFlow<StyleEditorCompactFailure?>(null)
+
     private val templateInsertFailure = MutableStateFlow<StyleEditorCommandFailure?>(null)
 
     private val homePending = MutableStateFlow(false)
@@ -419,6 +455,14 @@ class StyleEditorViewModel @Inject constructor(
     private val libraryPending = MutableStateFlow(false)
 
     private val libraryFailure = MutableStateFlow<StyleEditorCommandFailure?>(null)
+
+    private val navigationPending = MutableStateFlow(false)
+
+    private val navigationFailure = MutableStateFlow<StyleEditorCommandFailure?>(null)
+
+    private val hideSettingsWarningDialog = MutableStateFlow(false)
+
+    private val hideSettingsInlineWarning = MutableStateFlow(false)
 
     private val nowPlayingSurface = MutableStateFlow(StyleEditorPlayerSurface.COMPACT)
 
@@ -920,6 +964,22 @@ class StyleEditorViewModel @Inject constructor(
                 }
             }
         }.orEmpty()
+        val progress = when (surface) {
+            StyleEditorPlayerSurface.COMPACT -> document?.nowPlaying?.compact?.progress
+            StyleEditorPlayerSurface.EXPANDED_PORTRAIT ->
+                document?.nowPlaying?.expanded?.portrait?.progress
+
+            StyleEditorPlayerSurface.EXPANDED_LANDSCAPE ->
+                document?.nowPlaying?.expanded?.landscape?.progress
+        }
+        val baseProgress = when (surface) {
+            StyleEditorPlayerSurface.COMPACT -> baseDocument?.nowPlaying?.compact?.progress
+            StyleEditorPlayerSurface.EXPANDED_PORTRAIT ->
+                baseDocument?.nowPlaying?.expanded?.portrait?.progress
+
+            StyleEditorPlayerSurface.EXPANDED_LANDSCAPE ->
+                baseDocument?.nowPlaying?.expanded?.landscape?.progress
+        }
         StyleEditorNowPlayingState(
             activeId = activeId,
             revision = projection.revision,
@@ -939,8 +999,53 @@ class StyleEditorViewModel @Inject constructor(
             failure = failure ?: templateFailure,
             canResetScreen = document != null && baseDocument != null &&
                 document.nowPlaying != baseDocument.nowPlaying,
+            showRemainingTime = progress?.showRemainingTime ?: false,
+            canResetShowRemainingTime = surface != StyleEditorPlayerSurface.COMPACT &&
+                activeId != null && progress != null && baseProgress != null &&
+                progress.showRemainingTime != baseProgress.showRemainingTime,
+            seekBackSeconds = document?.nowPlaying?.compact?.seek?.backSeconds ?: 10,
+            seekForwardSeconds = document?.nowPlaying?.compact?.seek?.forwardSeconds ?: 10,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, StyleEditorNowPlayingState())
+
+    /**
+     * The Compact player card state (`style-editor.md` §Compact player). It reads
+     * the compact chrome through the same projection and derivation base as the
+     * Now playing card, so every committed write and external switch repaint it.
+     */
+    val compactState: StateFlow<StyleEditorCompactState> = combine(
+        activeStyleProjection,
+        nowPlayingSurface,
+        compactPending,
+        compactFailure,
+    ) { projection, surface, pending, failure ->
+        val compact = projection.document?.nowPlaying?.compact
+        val base = projection.baseDocument?.nowPlaying?.compact
+        StyleEditorCompactState(
+            activeId = projection.activeId,
+            revision = projection.revision,
+            surface = surface,
+            geometry = compact?.geometry ?: StyleCompactGeometry(),
+            thumbnail = compact?.thumbnail ?: StyleThumbnail(),
+            seek = compact?.seek ?: StyleSeek(),
+            buttonColor = compact?.buttonColor,
+            progressColor = compact?.progress?.color,
+            progressInvertColors = compact?.progress?.invertColors ?: false,
+            base = base?.let {
+                StyleEditorCompactBase(
+                    geometry = it.geometry,
+                    thumbnail = it.thumbnail,
+                    seek = it.seek,
+                    buttonColor = it.buttonColor,
+                    progressColor = it.progress.color,
+                    progressInvertColors = it.progress.invertColors,
+                )
+            },
+            pendingField = pending,
+            failure = failure,
+            capabilities = CompactPlayerCapabilities(),
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, StyleEditorCompactState())
 
     /**
      * The Home area's editor (TODO 7c): the stored `home.sections` order split
@@ -987,6 +1092,7 @@ class StyleEditorViewModel @Inject constructor(
         libraryFailure,
     ) { projection, pending, failure ->
         val pages = projection.document?.pages
+        val basePages = projection.baseDocument?.pages
         val rows = pages?.let { resolved ->
             StyleEditorLibraryLists.map { list ->
                 StyleEditorLibraryRow(
@@ -996,14 +1102,74 @@ class StyleEditorViewModel @Inject constructor(
                 )
             }
         }.orEmpty()
+        val spacingRows = pages?.let { resolved ->
+            StyleEditorLibrarySpacingLists.map { list ->
+                StyleEditorLibrarySpacingRow(
+                    list = list,
+                    portraitSpacing = resolved.spacingFor(list, isLandscape = false),
+                    landscapeSpacing = resolved.spacingFor(list, isLandscape = true),
+                )
+            }
+        }.orEmpty()
         StyleEditorLibraryState(
             activeId = projection.activeId,
             revision = projection.revision,
             rows = rows,
+            spacingRows = spacingRows,
+            headerThumbnails = pages?.headerThumbnails ?: StylePages().headerThumbnails,
+            collapsed = pages?.collapsed ?: StylePages().collapsed,
+            showItemCount = pages?.chrome?.showItemCount ?: true,
+            songInfo = pages?.metadata?.songInfo.orEmpty(),
+            pages = pages ?: StylePages(),
+            base = basePages,
             pending = pending,
             failure = failure,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, StyleEditorLibraryState())
+
+    private data class NavigationUiState(
+        val pending: Boolean,
+        val failure: StyleEditorCommandFailure?,
+        val warningDialog: Boolean,
+        val inlineWarning: Boolean,
+        val warningSuppressed: Boolean,
+    )
+
+    private val navigationUiState = combine(
+        navigationPending,
+        navigationFailure,
+        hideSettingsWarningDialog,
+        hideSettingsInlineWarning,
+        navigationWarningPreferences.hideSettingsWarningSuppressed,
+    ) { pending, failure, dialog, inline, suppressed ->
+        NavigationUiState(pending, failure, dialog, inline, suppressed)
+    }
+
+    /**
+     * The Navigation area state: the stored tab order split into rows and
+     * hidden rows, chrome controls and base values, and the Hide Settings
+     * blocking warning. Committed writes repaint it with the live shell.
+     */
+    val navigationState: StateFlow<StyleEditorNavigationState> = combine(
+        activeStyleProjection,
+        navigationUiState,
+    ) { projection, ui ->
+        val navigation = projection.document?.navigation ?: StyleNavigation()
+        val rows = navigationTabRows(navigation)
+        StyleEditorNavigationState(
+            activeId = projection.activeId,
+            revision = projection.revision,
+            navigation = navigation,
+            baseNavigation = projection.baseDocument?.navigation,
+            rows = rows.filter { it.visible },
+            hiddenRows = rows.filterNot { it.visible },
+            hideSettingsWarningVisible = ui.warningDialog,
+            hideSettingsInlineWarning = ui.inlineWarning,
+            hideSettingsWarningSuppressed = ui.warningSuppressed,
+            pending = ui.pending,
+            failure = ui.failure,
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, StyleEditorNavigationState())
 
     private data class DialogState(
         val confirmTarget: StyleEditorConfirmTarget?,
@@ -2021,6 +2187,55 @@ class StyleEditorViewModel @Inject constructor(
         nowPlayingFailure.value = null
     }
 
+    /** Shows or hides the remaining-time label on the selected expanded surface. */
+    fun setShowRemainingTime(enabled: Boolean) {
+        val state = nowPlayingState.value
+        if (state.surface == StyleEditorPlayerSurface.COMPACT) return
+        if (state.showRemainingTime == enabled) return
+        commitNowPlaying(StyleEditorCommandKind.SET_SHOW_REMAINING_TIME) { target, surface ->
+            commands.setShowRemainingTime(target, surface, enabled)
+        }
+    }
+
+    /** Restores the selected expanded surface's remaining-time field from the base. */
+    fun resetShowRemainingTime() {
+        if (nowPlayingPending.value) return
+        val state = nowPlayingState.value
+        val surface = state.surface
+        if (surface == StyleEditorPlayerSurface.COMPACT) return
+        if (!state.canResetShowRemainingTime) return
+        val target = state.editTarget()
+        if (target == null) {
+            nowPlayingFailure.value = StyleEditorCommandFailure(
+                StyleEditorCommandKind.RESET_SHOW_REMAINING_TIME,
+                state.activeId ?: "",
+                "the style could not be read",
+            )
+            return
+        }
+        val path = when (surface) {
+            StyleEditorPlayerSurface.EXPANDED_PORTRAIT ->
+                "nowPlaying.expanded.portrait.progress.showRemainingTime"
+
+            StyleEditorPlayerSurface.EXPANDED_LANDSCAPE ->
+                "nowPlaying.expanded.landscape.progress.showRemainingTime"
+
+            StyleEditorPlayerSurface.COMPACT -> error("compact handled above")
+        }
+        nowPlayingPending.value = true
+        nowPlayingFailure.value = null
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) {
+                commands.reset(target, StyleResetScope.Field(path))
+            }
+            nowPlayingFailure.value = result.commandFailure(
+                StyleEditorCommandKind.RESET_SHOW_REMAINING_TIME,
+                target.id,
+            )
+            nowPlayingPending.value = false
+        }
+    }
+
     /**
      * TODO 8f2: moves one block one step in the selected composition's stored
      * order through the committed edit seam (one write, one session Undo entry).
@@ -2114,6 +2329,374 @@ class StyleEditorViewModel @Inject constructor(
         }
     }
 
+    fun setCompactSize(size: CompactPlayerSize) {
+        val state = compactState.value
+        if (state.geometry.size == size) return
+        commitCompact(StyleEditorCompactField.SIZE) { document ->
+            document.withCompact { compact ->
+                compact.copy(geometry = compact.geometry.copy(size = size))
+            }
+        }
+    }
+
+    fun stepCompactMargin(field: StyleEditorCompactField, offset: Int) {
+        if (offset == 0) return
+        val margins = compactState.value.geometry.margins
+        val current = margins.marginFor(field)
+        val next = current + offset * COMPACT_MARGIN_STEP_DP
+        if (next !in COMPACT_MARGIN_RANGE || next == current) return
+        commitCompact(field) { document ->
+            document.withCompact { compact ->
+                compact.copy(
+                    geometry = compact.geometry.copy(
+                        margins = margins.withMargin(field, next),
+                    ),
+                )
+            }
+        }
+    }
+
+    fun stepCompactCornerRadius(offset: Int) {
+        if (offset == 0) return
+        val current = compactState.value.geometry.cornerRadiusDp
+        val next = current + offset * COMPACT_CORNER_STEP_DP
+        if (next !in COMPACT_CORNER_RANGE || next == current) return
+        commitCompact(StyleEditorCompactField.CORNER_RADIUS) { document ->
+            document.withCompact { compact ->
+                compact.copy(geometry = compact.geometry.copy(cornerRadiusDp = next))
+            }
+        }
+    }
+
+    fun setCompactLeftHanded(leftHanded: Boolean) {
+        val state = compactState.value
+        if (state.geometry.leftHanded == leftHanded) return
+        commitCompact(StyleEditorCompactField.LEFT_HANDED) { document ->
+            document.withCompact { compact ->
+                compact.copy(geometry = compact.geometry.copy(leftHanded = leftHanded))
+            }
+        }
+    }
+
+    fun setCompactThumbnailShape(shape: ThumbnailShape) {
+        val state = compactState.value
+        if (state.thumbnail.shape == shape) return
+        commitCompact(StyleEditorCompactField.THUMBNAIL_SHAPE) { document ->
+            document.withCompact { compact ->
+                compact.copy(thumbnail = compact.thumbnail.copy(shape = shape))
+            }
+        }
+    }
+
+    fun stepCompactThumbnailCorner(offset: Int) {
+        if (offset == 0) return
+        val current = compactState.value.thumbnail.cornerPercent
+        val next = when {
+            current == null -> {
+                if (offset > 0) COMPACT_THUMBNAIL_CORNER_STEP
+                else COMPACT_THUMBNAIL_CORNER_RANGE.start
+            }
+
+            else -> current + offset * COMPACT_THUMBNAIL_CORNER_STEP
+        }
+        if (next !in COMPACT_THUMBNAIL_CORNER_RANGE || next == current) return
+        commitCompact(StyleEditorCompactField.THUMBNAIL_CORNER) { document ->
+            document.withCompact { compact ->
+                compact.copy(
+                    thumbnail = compact.thumbnail.copy(cornerPercent = next),
+                )
+            }
+        }
+    }
+
+    fun setCompactThumbnailClickToggle(enabled: Boolean) {
+        val state = compactState.value
+        if (state.thumbnail.clickTogglesPlayPause == enabled) return
+        commitCompact(StyleEditorCompactField.THUMBNAIL_CLICK_TOGGLES) { document ->
+            document.withCompact { compact ->
+                compact.copy(
+                    thumbnail = compact.thumbnail.copy(clickTogglesPlayPause = enabled),
+                )
+            }
+        }
+    }
+
+    fun setCompactThumbnailShowPause(show: Boolean) {
+        val state = compactState.value
+        if (state.thumbnail.showPauseButton == show) return
+        commitCompact(StyleEditorCompactField.THUMBNAIL_PAUSE_BUTTON) { document ->
+            document.withCompact { compact ->
+                compact.copy(thumbnail = compact.thumbnail.copy(showPauseButton = show))
+            }
+        }
+    }
+
+    fun setCompactThumbnailRotation(rotation: ThumbnailRotation) {
+        val state = compactState.value
+        if (state.thumbnail.rotation == rotation) return
+        commitCompact(StyleEditorCompactField.THUMBNAIL_ROTATION) { document ->
+            document.withCompact { compact ->
+                compact.copy(thumbnail = compact.thumbnail.copy(rotation = rotation))
+            }
+        }
+    }
+
+    fun setCompactButtonColorRole(role: StyleColorRole?) {
+        if (compactPending.value != null) return
+        val state = compactState.value
+        val id = state.activeId ?: return
+        if (role == StyleColorRole.CUSTOM) {
+            val existing = state.buttonColor
+            val existingHex = existing?.customHex
+            if (existing != null && existing.role == StyleColorRole.CUSTOM &&
+                existingHex != null && ColorSeed.parse(existingHex) != null
+            ) {
+                return
+            }
+            compactFailure.value = StyleEditorCompactFailure(
+                StyleEditorCompactField.BUTTON_COLOR_ROLE,
+                StyleEditorAppearanceFailureKind.REJECTED,
+                id,
+                "nowPlaying.compact.buttonColor.customHex: enter a #RRGGBB or #AARRGGBB colour for a custom colour",
+            )
+            return
+        }
+        val next = role?.let { StyleColorChoice(role = it) }
+        if (state.buttonColor == next) return
+        commitCompact(StyleEditorCompactField.BUTTON_COLOR_ROLE) { document ->
+            document.withCompact { compact -> compact.copy(buttonColor = next) }
+        }
+    }
+
+    fun setCompactButtonColorHex(text: String) {
+        if (compactPending.value != null) return
+        val state = compactState.value
+        val id = state.activeId ?: return
+        val trimmed = text.trim()
+        if (ColorSeed.parse(trimmed) == null) {
+            compactFailure.value = StyleEditorCompactFailure(
+                StyleEditorCompactField.BUTTON_COLOR_HEX,
+                StyleEditorAppearanceFailureKind.REJECTED,
+                id,
+                "nowPlaying.compact.buttonColor.customHex: expected a #RRGGBB or #AARRGGBB colour, got '$trimmed'",
+            )
+            return
+        }
+        val next = StyleColorChoice(role = StyleColorRole.CUSTOM, customHex = trimmed)
+        if (state.buttonColor == next) return
+        commitCompact(StyleEditorCompactField.BUTTON_COLOR_HEX) { document ->
+            document.withCompact { compact -> compact.copy(buttonColor = next) }
+        }
+    }
+
+    fun setCompactProgressColorRole(role: StyleColorRole?) {
+        if (compactPending.value != null) return
+        val state = compactState.value
+        val id = state.activeId ?: return
+        if (role == StyleColorRole.CUSTOM) {
+            val existing = state.progressColor
+            val existingHex = existing?.customHex
+            if (existing != null && existing.role == StyleColorRole.CUSTOM &&
+                existingHex != null && ColorSeed.parse(existingHex) != null
+            ) {
+                return
+            }
+            compactFailure.value = StyleEditorCompactFailure(
+                StyleEditorCompactField.PROGRESS_COLOR_ROLE,
+                StyleEditorAppearanceFailureKind.REJECTED,
+                id,
+                "nowPlaying.compact.progress.color.customHex: enter a #RRGGBB or #AARRGGBB colour for a custom colour",
+            )
+            return
+        }
+        val next = role?.let { StyleColorChoice(role = it) }
+        if (state.progressColor == next) return
+        commitCompact(StyleEditorCompactField.PROGRESS_COLOR_ROLE) { document ->
+            document.withCompact { compact ->
+                compact.copy(progress = compact.progress.copy(color = next))
+            }
+        }
+    }
+
+    fun setCompactProgressColorHex(text: String) {
+        if (compactPending.value != null) return
+        val state = compactState.value
+        val id = state.activeId ?: return
+        val trimmed = text.trim()
+        if (ColorSeed.parse(trimmed) == null) {
+            compactFailure.value = StyleEditorCompactFailure(
+                StyleEditorCompactField.PROGRESS_COLOR_HEX,
+                StyleEditorAppearanceFailureKind.REJECTED,
+                id,
+                "nowPlaying.compact.progress.color.customHex: expected a #RRGGBB or #AARRGGBB colour, got '$trimmed'",
+            )
+            return
+        }
+        val next = StyleColorChoice(role = StyleColorRole.CUSTOM, customHex = trimmed)
+        if (state.progressColor == next) return
+        commitCompact(StyleEditorCompactField.PROGRESS_COLOR_HEX) { document ->
+            document.withCompact { compact ->
+                compact.copy(progress = compact.progress.copy(color = next))
+            }
+        }
+    }
+
+    fun setCompactProgressInvert(invert: Boolean) {
+        val state = compactState.value
+        if (state.progressInvertColors == invert) return
+        commitCompact(StyleEditorCompactField.PROGRESS_INVERT) { document ->
+            document.withCompact { compact ->
+                compact.copy(progress = compact.progress.copy(invertColors = invert))
+            }
+        }
+    }
+
+    fun stepCompactSeekBack(offset: Int) {
+        if (offset == 0) return
+        val current = compactState.value.seek.backSeconds
+        val next = current + offset * COMPACT_SEEK_STEP_SECONDS
+        if (next !in COMPACT_SEEK_RANGE || next == current) return
+        commitCompact(StyleEditorCompactField.SEEK_BACK) { document ->
+            document.withCompact { compact ->
+                compact.copy(seek = compact.seek.copy(backSeconds = next))
+            }
+        }
+    }
+
+    fun stepCompactSeekForward(offset: Int) {
+        if (offset == 0) return
+        val current = compactState.value.seek.forwardSeconds
+        val next = current + offset * COMPACT_SEEK_STEP_SECONDS
+        if (next !in COMPACT_SEEK_RANGE || next == current) return
+        commitCompact(StyleEditorCompactField.SEEK_FORWARD) { document ->
+            document.withCompact { compact ->
+                compact.copy(seek = compact.seek.copy(forwardSeconds = next))
+            }
+        }
+    }
+
+    fun resetCompactField(field: StyleEditorCompactField) {
+        if (compactPending.value != null) return
+        val state = compactState.value
+        if (!state.canReset(field)) return
+        val id = state.activeId ?: return
+        val revision = state.revision
+        if (revision == null) {
+            compactFailure.value = StyleEditorCompactFailure(
+                field,
+                StyleEditorAppearanceFailureKind.FAILED,
+                id,
+                "the style could not be read",
+            )
+            return
+        }
+        compactPending.value = field
+        compactFailure.value = null
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) {
+                commands.reset(StyleEditTarget(id, revision), StyleResetScope.Field(field.resetPath))
+            }
+            compactFailure.value = result.compactFailure(field, id)
+            if (compactPending.value == field) compactPending.value = null
+        }
+    }
+
+    private fun commitCompact(
+        field: StyleEditorCompactField,
+        transform: (StyleDocument) -> StyleDocument,
+    ) {
+        if (compactPending.value != null) return
+        val state = compactState.value
+        val id = state.activeId ?: return
+        val revision = state.revision
+        if (revision == null) {
+            compactFailure.value = StyleEditorCompactFailure(
+                field,
+                StyleEditorAppearanceFailureKind.FAILED,
+                id,
+                "the style could not be read",
+            )
+            return
+        }
+        compactPending.value = field
+        compactFailure.value = null
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) {
+                commands.commitEdit(StyleEditTarget(id, revision), transform)
+            }
+            compactFailure.value = result.compactFailure(field, id)
+            if (compactPending.value == field) compactPending.value = null
+        }
+    }
+
+    private fun StyleDocument.withCompact(
+        transform: (StyleCompactPlayer) -> StyleCompactPlayer,
+    ): StyleDocument = copy(nowPlaying = nowPlaying.copy(compact = transform(nowPlaying.compact)))
+
+    private fun StyleInsets.marginFor(field: StyleEditorCompactField): Float = when (field) {
+        StyleEditorCompactField.MARGIN_TOP -> top
+        StyleEditorCompactField.MARGIN_START -> start
+        StyleEditorCompactField.MARGIN_END -> end
+        StyleEditorCompactField.MARGIN_BOTTOM -> bottom
+        else -> error("not a margin field: $field")
+    }
+
+    private fun StyleInsets.withMargin(
+        field: StyleEditorCompactField,
+        value: Float,
+    ): StyleInsets = when (field) {
+        StyleEditorCompactField.MARGIN_TOP -> copy(top = value)
+        StyleEditorCompactField.MARGIN_START -> copy(start = value)
+        StyleEditorCompactField.MARGIN_END -> copy(end = value)
+        StyleEditorCompactField.MARGIN_BOTTOM -> copy(bottom = value)
+        else -> error("not a margin field: $field")
+    }
+
+    private fun StyleMutationResult.compactFailure(
+        field: StyleEditorCompactField,
+        id: String,
+    ): StyleEditorCompactFailure? = when (this) {
+        is StyleMutationResult.Saved,
+        is StyleMutationResult.Deleted,
+        is StyleMutationResult.Switched,
+        -> null
+
+        is StyleMutationResult.Rejected -> StyleEditorCompactFailure(
+            field,
+            StyleEditorAppearanceFailureKind.REJECTED,
+            id,
+            firstMessage,
+        )
+
+        is StyleMutationResult.StaleStyle -> StyleEditorCompactFailure(
+            field,
+            StyleEditorAppearanceFailureKind.STALE,
+            id,
+            "the style changed before the change was applied",
+        )
+
+        is StyleMutationResult.NotFound -> StyleEditorCompactFailure(
+            field,
+            StyleEditorAppearanceFailureKind.NOT_FOUND,
+            id,
+            "the style is no longer available",
+        )
+
+        is StyleMutationResult.Failed -> StyleEditorCompactFailure(
+            field,
+            StyleEditorAppearanceFailureKind.FAILED,
+            id,
+            detail,
+        )
+
+        is StyleMutationResult.Partial -> StyleEditorCompactFailure(
+            field,
+            StyleEditorAppearanceFailureKind.PARTIAL,
+            id,
+            detail,
+        )
+    }
+
     private fun commitNowPlaying(
         kind: StyleEditorCommandKind,
         command: suspend (StyleEditTarget, StyleEditorPlayerSurface) -> StyleMutationResult,
@@ -2181,6 +2764,100 @@ class StyleEditorViewModel @Inject constructor(
         }
     }
 
+    /** One spacing-dp step for one Library surface in one orientation. */
+    fun stepLibrarySpacing(
+        list: LibraryList,
+        orientation: StyleEditorLibraryOrientation,
+        offset: Int,
+    ) {
+        val row = libraryState.value.spacingRows.firstOrNull { it.list == list } ?: return
+        if (!row.canStep(orientation, offset)) return
+        commitLibrary(StyleEditorCommandKind.SET_LIBRARY_SPACING) { target ->
+            commands.stepLibrarySpacing(target, list, orientation, offset)
+        }
+    }
+
+    /** Selects one detail header's thumbnail style. */
+    fun setHeaderThumbnail(header: StyleEditorLibraryHeader, style: HeaderThumbnailStyle) {
+        val state = libraryState.value
+        if (state.headerThumbnails.styleFor(header) == style) return
+        commitLibrary(StyleEditorCommandKind.SET_LIBRARY_HEADER_THUMBNAIL) { target ->
+            commands.setHeaderThumbnail(target, header, style)
+        }
+    }
+
+    /** Sets one artist-page section's collapsed default. */
+    fun setLibraryCollapsed(section: StyleEditorLibraryCollapsedSection, collapsed: Boolean) {
+        val state = libraryState.value
+        if (state.collapsed.isCollapsed(section) == collapsed) return
+        commitLibrary(StyleEditorCommandKind.SET_LIBRARY_COLLAPSED) { target ->
+            commands.setLibraryCollapsed(target, section, collapsed)
+        }
+    }
+
+    /** Shows or hides the Library section item count. */
+    fun setLibraryShowItemCount(visible: Boolean) {
+        if (libraryState.value.showItemCount == visible) return
+        commitLibrary(StyleEditorCommandKind.SET_LIBRARY_ITEM_COUNT) { target ->
+            commands.setLibraryShowItemCount(target, visible)
+        }
+    }
+
+    /** Sets the ordered row-info song fields (at most two, unique). */
+    fun setLibrarySongInfo(fields: List<RowInfoField>) {
+        if (libraryState.value.songInfo == fields) return
+        commitLibrary(StyleEditorCommandKind.SET_LIBRARY_SONG_INFO) { target ->
+            commands.setLibrarySongInfo(target, fields)
+        }
+    }
+
+    /** Restores one Library control from the derivation base. */
+    fun resetLibraryField(field: StyleEditorLibraryResetField) {
+        if (libraryPending.value) return
+        val state = libraryState.value
+        if (!state.canReset(field)) return
+        val target = styleTarget(
+            state.activeId,
+            state.revision,
+            StyleEditorCommandKind.RESET_LIBRARY_FIELD,
+            libraryFailure,
+        ) ?: return
+        libraryPending.value = true
+        libraryFailure.value = null
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) {
+                commands.reset(target, StyleResetScope.Field(field.path))
+            }
+            libraryFailure.value = result.commandFailure(
+                StyleEditorCommandKind.RESET_LIBRARY_FIELD,
+                target.id,
+            )
+            libraryPending.value = false
+        }
+    }
+
+    /** Restores the whole `pages` section from the derivation base. */
+    fun resetLibraryScreen() {
+        if (libraryPending.value) return
+        val state = libraryState.value
+        if (!state.canResetLibrary) return
+        val target = styleTarget(
+            state.activeId,
+            state.revision,
+            StyleEditorCommandKind.RESET_LIBRARY,
+            libraryFailure,
+        ) ?: return
+        libraryPending.value = true
+        libraryFailure.value = null
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) {
+                commands.reset(target, StyleResetScope.Section(StyleSection.PAGES))
+            }
+            libraryFailure.value = result.commandFailure(StyleEditorCommandKind.RESET_LIBRARY, target.id)
+            libraryPending.value = false
+        }
+    }
+
     private fun commitHome(
         kind: StyleEditorCommandKind,
         command: suspend (StyleEditTarget) -> StyleMutationResult,
@@ -2210,6 +2887,210 @@ class StyleEditorViewModel @Inject constructor(
             val result = withContext(ioDispatcher) { command(target) }
             libraryFailure.value = result.commandFailure(kind, target.id)
             libraryPending.value = false
+        }
+    }
+
+    /** Hides or shows one tab in place; hiding Settings is blocked when unreachable. */
+    fun setNavigationTabVisible(tab: NavTab, visible: Boolean) {
+        val state = navigationState.value
+        if (navigationPending.value) return
+        val entry = state.navigation.tabs.firstOrNull { it.tab == tab } ?: return
+        if (entry.visible == visible) return
+        val next = state.navigation.withTabVisible(tab, visible) ?: return
+        if (!visible && tab == NavTab.SETTINGS && !settingsReachable(next)) {
+            navigationFailure.value = null
+            if (state.hideSettingsWarningSuppressed) {
+                hideSettingsWarningDialog.value = false
+                hideSettingsInlineWarning.value = true
+            } else {
+                hideSettingsInlineWarning.value = false
+                hideSettingsWarningDialog.value = true
+            }
+            return
+        }
+        hideSettingsWarningDialog.value = false
+        hideSettingsInlineWarning.value = false
+        commitNavigation { current -> current.withTabVisible(tab, visible) }
+    }
+
+    /** Moves one tab one stored position; hidden neighbours cannot be crossed. */
+    fun moveNavigationTab(tab: NavTab, offset: Int) {
+        commitNavigation { current -> current.withTabMoved(tab, offset) }
+    }
+
+    fun setNavigationType(orientation: StyleEditorNavigationOrientation, type: NavigationType) {
+        commitNavigation { current -> current.withType(orientation, type) }
+    }
+
+    fun setNavigationInverted(inverted: Boolean) {
+        commitNavigation { current -> current.copy(inverted = inverted) }
+    }
+
+    fun setNavigationTransparency(transparency: Float) {
+        val value = transparency.coerceIn(0f, 1f)
+        commitNavigation { current -> current.copy(transparency = value) }
+    }
+
+    fun setFloatingBarEnabled(enabled: Boolean) {
+        commitNavigation { current ->
+            current.withFloatingBar(current.floatingBar.copy(enabled = enabled))
+        }
+    }
+
+    fun setFloatingBarFullWidth(fullWidth: Boolean) {
+        commitNavigation { current ->
+            current.withFloatingBar(current.floatingBar.copy(fullWidth = fullWidth))
+        }
+    }
+
+    fun setFloatingBarHorizontalPadding(paddingDp: Float) {
+        val value = paddingDp.coerceIn(0f, 32f)
+        commitNavigation { current ->
+            current.withFloatingBar(current.floatingBar.copy(horizontalPaddingDp = value))
+        }
+    }
+
+    fun setStatusBarProtectionEnabled(enabled: Boolean) {
+        commitNavigation { current ->
+            current.withStatusBar(current.statusBar.copy(enabled = enabled))
+        }
+    }
+
+    fun setStatusBarTransparency(transparency: Float) {
+        val value = transparency.coerceIn(0f, 1f)
+        commitNavigation { current ->
+            current.withStatusBar(current.statusBar.copy(transparency = value))
+        }
+    }
+
+    fun setNavigationBarProtectionEnabled(enabled: Boolean) {
+        commitNavigation { current ->
+            current.withNavigationBar(current.navigationBar.copy(enabled = enabled))
+        }
+    }
+
+    fun setNavigationBarTransparency(transparency: Float) {
+        val value = transparency.coerceIn(0f, 1f)
+        commitNavigation { current ->
+            current.withNavigationBar(current.navigationBar.copy(transparency = value))
+        }
+    }
+
+    fun setHomeSettingsShortcut(enabled: Boolean) {
+        hideSettingsInlineWarning.value = false
+        commitNavigation { current ->
+            current.withSettingsShortcut(current.settingsShortcut.copy(home = enabled))
+        }
+    }
+
+    fun setLibrarySettingsShortcut(enabled: Boolean) {
+        hideSettingsInlineWarning.value = false
+        commitNavigation { current ->
+            current.withSettingsShortcut(current.settingsShortcut.copy(library = enabled))
+        }
+    }
+
+    fun resetNavigationField(field: StyleEditorNavigationField) {
+        if (!navigationState.value.canReset(field)) return
+        resetNavigation(StyleResetScope.Field(field.path))
+    }
+
+    fun resetNavigationTabs() {
+        if (!navigationState.value.canResetTabs) return
+        resetNavigation(StyleResetScope.Field(StyleEditorNavigationField.TABS.path))
+    }
+
+    fun resetNavigationScreen() {
+        if (!navigationState.value.canResetNavigation) return
+        resetNavigation(StyleResetScope.Section(StyleSection.NAVIGATION))
+    }
+
+    fun dismissHideSettingsWarning(doNotShowAgain: Boolean = false) {
+        hideSettingsWarningDialog.value = false
+        if (doNotShowAgain && !navigationState.value.hideSettingsWarningSuppressed) {
+            viewModelScope.launch {
+                navigationWarningPreferences.setHideSettingsWarningSuppressed(true)
+            }
+        }
+    }
+
+    private fun commitNavigation(transform: (StyleNavigation) -> StyleNavigation?) {
+        if (navigationPending.value) return
+        val state = navigationState.value
+        val id = state.activeId
+        val revision = state.revision
+        if (id == null || revision == null) {
+            navigationFailure.value = StyleEditorCommandFailure(
+                StyleEditorCommandKind.EDIT_NAVIGATION,
+                id ?: "",
+                "the style could not be read",
+            )
+            return
+        }
+        val next = transform(state.navigation)
+        if (next == null || next == state.navigation) return
+        val currentDocument = activeStyleProjection.value.document
+        if (currentDocument != null) {
+            val issues = currentDocument.copy(navigation = next).navigationSemanticIssues()
+            if (issues.isNotEmpty()) {
+                navigationFailure.value = StyleEditorCommandFailure(
+                    StyleEditorCommandKind.EDIT_NAVIGATION,
+                    id,
+                    issues.first().message,
+                )
+                return
+            }
+        }
+        navigationPending.value = true
+        navigationFailure.value = null
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) {
+                commands.commitEdit(StyleEditTarget(id, revision)) { document ->
+                    val transformed = transform(document.navigation) ?: document.navigation
+                    val candidate = document.copy(navigation = transformed)
+                    if (candidate.navigationSemanticIssues().isEmpty()) candidate else document
+                }
+            }
+            navigationFailure.value = result.commandFailure(
+                StyleEditorCommandKind.EDIT_NAVIGATION,
+                id,
+            )
+            if (result is StyleMutationResult.Saved) {
+                hideSettingsWarningDialog.value = false
+                hideSettingsInlineWarning.value = false
+            }
+            navigationPending.value = false
+        }
+    }
+
+    private fun resetNavigation(scope: StyleResetScope) {
+        if (navigationPending.value) return
+        val state = navigationState.value
+        val id = state.activeId
+        val revision = state.revision
+        if (id == null || revision == null) {
+            navigationFailure.value = StyleEditorCommandFailure(
+                StyleEditorCommandKind.RESET_NAVIGATION,
+                id ?: "",
+                "the style could not be read",
+            )
+            return
+        }
+        navigationPending.value = true
+        navigationFailure.value = null
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) {
+                commands.reset(StyleEditTarget(id, revision), scope)
+            }
+            navigationFailure.value = result.commandFailure(
+                StyleEditorCommandKind.RESET_NAVIGATION,
+                id,
+            )
+            if (result is StyleMutationResult.Saved) {
+                hideSettingsWarningDialog.value = false
+                hideSettingsInlineWarning.value = false
+            }
+            navigationPending.value = false
         }
     }
 

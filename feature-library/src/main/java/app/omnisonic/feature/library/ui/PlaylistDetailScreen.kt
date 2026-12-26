@@ -16,6 +16,7 @@ import app.omnisonic.feature.library.detail.DetailKind
 import app.omnisonic.feature.library.detail.DetailUiState
 import app.omnisonic.feature.library.detail.DetailViewModel
 import app.omnisonic.provider.api.CoverImageKey
+import app.omnisonic.style.OmnisonicTheme
 
 /**
  * Playlist detail (UI_SPEC.md §3.5): header + the entry list in `position`
@@ -35,8 +36,9 @@ fun PlaylistDetailScreen(
     songActions: SongDownloadActionsUi? = null,
     modifier: Modifier = Modifier,
 ) {
+    val geometry = libraryGeometry(DetailKind.PLAYLIST.trackList())
     when (val current = state) {
-        DetailUiState.Loading -> DetailLoadingBody()
+        DetailUiState.Loading -> DetailLoadingBody(geometry)
         DetailUiState.Missing -> DetailMissingBody(onBack)
         DetailUiState.Error -> DetailErrorBody(onRetry)
         is DetailUiState.Playlist -> Column(modifier = modifier.fillMaxSize()) {
@@ -48,14 +50,16 @@ fun PlaylistDetailScreen(
                     ?.let { pluralMeta(R.plurals.detail_meta_tracks, it) },
                 onPlay = onPlayAll,
                 onShuffle = onShuffle,
+                headerThumbnail = OmnisonicTheme.tokens.library.headerThumbnails.playlist,
                 downloadActions = downloadActions,
             )
             when (val entries = current.entries) {
-                BrowseUiState.Loading -> DetailLoadingBody()
+                BrowseUiState.Loading -> DetailLoadingBody(geometry)
                 BrowseUiState.Empty -> DetailEmptyTracksBody()
                 BrowseUiState.Error -> DetailErrorBody(onRetryEntries)
                 is BrowseUiState.Content -> EntryListBody(
                     content = entries,
+                    geometry = geometry,
                     onPlayFrom = onPlayFrom,
                     onLoadMore = onLoadMore,
                     songActions = songActions,

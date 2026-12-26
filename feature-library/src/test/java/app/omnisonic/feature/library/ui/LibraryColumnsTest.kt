@@ -5,6 +5,7 @@ import app.omnisonic.core.model.style.OrientationPair
 import app.omnisonic.core.model.style.StyleListLayout
 import app.omnisonic.core.model.style.StylePages
 import app.omnisonic.feature.library.browse.LibrarySection
+import app.omnisonic.feature.library.detail.DetailKind
 import app.omnisonic.style.DefaultStyleTokens
 import app.omnisonic.style.LibraryList
 import app.omnisonic.style.ResolvedListGeometry
@@ -38,6 +39,44 @@ class LibraryColumnsTest {
         assertThat(LibrarySection.GENRES.styleList()).isEqualTo(LibraryList.GENRES)
         assertThat(LibrarySection.PLAYLISTS.styleList()).isEqualTo(LibraryList.PLAYLISTS)
         assertThat(LibrarySection.SONGS.styleList()).isEqualTo(LibraryList.SONGS)
+    }
+
+    @Test
+    fun everyDetailTrackSurfaceMapsToItsOwnStyleList() {
+        assertThat(DetailKind.ALBUM.trackList()).isEqualTo(LibraryList.ALBUM_TRACKS)
+        assertThat(DetailKind.ARTIST.trackList()).isEqualTo(LibraryList.ARTIST_SONGS)
+        assertThat(DetailKind.GENRE.trackList()).isEqualTo(LibraryList.GENRE_SONGS)
+        assertThat(DetailKind.PLAYLIST.trackList()).isEqualTo(LibraryList.PLAYLIST_TRACKS)
+        assertThat(artistAlbumStripList).isEqualTo(LibraryList.ARTIST_ALBUMS)
+    }
+
+    @Test
+    fun detailSurfacesResolveTheirOwnSpacingAndNotTheAlbumsGrid() {
+        val library = resolveLibraryLayout(
+            StylePages(
+                albums = list(2, 6, 4f, 16f),
+                albumTracks = list(3, 5, 6f, 18f),
+                artistAlbums = list(3, 5, 8f, 20f),
+                artistSongs = list(3, 5, 10f, 22f),
+                genreSongs = list(3, 5, 12f, 24f),
+                playlistTracks = list(3, 5, 14f, 26f),
+            ),
+        )
+
+        assertThat(library.geometryFor(DetailKind.ALBUM.trackList(), isLandscape = false).spacing)
+            .isEqualTo(6.dp)
+        assertThat(library.geometryFor(DetailKind.ALBUM.trackList(), isLandscape = true).spacing)
+            .isEqualTo(18.dp)
+        assertThat(library.geometryFor(DetailKind.ARTIST.trackList(), isLandscape = false).spacing)
+            .isEqualTo(10.dp)
+        assertThat(library.geometryFor(artistAlbumStripList, isLandscape = true).spacing)
+            .isEqualTo(20.dp)
+        assertThat(library.geometryFor(DetailKind.GENRE.trackList(), isLandscape = true).spacing)
+            .isEqualTo(24.dp)
+        assertThat(library.geometryFor(DetailKind.PLAYLIST.trackList(), isLandscape = false).spacing)
+            .isEqualTo(14.dp)
+        assertThat(library.geometryFor(artistAlbumStripList, isLandscape = false).spacing)
+            .isNotEqualTo(library.geometryFor(LibrarySection.ALBUMS.styleList(), isLandscape = false).spacing)
     }
 
     @Test

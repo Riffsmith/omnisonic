@@ -18,6 +18,7 @@ enum class StyleEditorArea(
     APPEARANCE("appearance", R.string.style_editor_area_appearance),
     HOME("home", R.string.style_editor_area_home),
     LIBRARY("library", R.string.style_editor_area_library),
+    NAVIGATION("navigation", R.string.style_editor_area_navigation),
     NOW_PLAYING("nowPlaying", R.string.style_editor_area_now_playing),
     IMPORT_EXPORT("importExport", R.string.style_editor_area_import_export),
     ADVANCED("advanced", R.string.style_editor_area_advanced),

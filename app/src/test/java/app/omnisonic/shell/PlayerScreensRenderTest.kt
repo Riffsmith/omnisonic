@@ -530,6 +530,25 @@ class PlayerScreensRenderTest {
     }
 
     @Test
+    fun queueUndoSnackbarSwipesAwayAndExpiresThePendingUndo() {
+        var undos = 0
+        val expired = mutableListOf<Long>()
+        setQueue(
+            state = queueState().copy(
+                pendingUndo = PendingUndoUi(2, "Night Ride", "The Late Shift"),
+            ),
+            onUndo = { undos += 1 },
+            onUndoExpired = { expired.add(it) },
+        )
+
+        composeRule.onNodeWithTag("queue-undo-snackbar").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+
+        assertThat(expired).containsExactly(2L)
+        assertThat(undos).isEqualTo(0)
+    }
+
+    @Test
     fun queueHiddenMarkerStaysStaticWhilePlaying() {
         setQueue(
             state = queueState().copy(isPlaying = true),

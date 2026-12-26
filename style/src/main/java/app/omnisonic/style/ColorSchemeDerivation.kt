@@ -8,6 +8,8 @@ import app.omnisonic.core.model.style.ColorPalette
 import app.omnisonic.core.model.style.ColorSource
 import app.omnisonic.core.model.style.DarkMode
 import app.omnisonic.core.model.style.StyleApp
+import app.omnisonic.core.model.style.StyleColorChoice
+import app.omnisonic.core.model.style.StyleColorRole
 import com.materialkolor.hct.Hct
 import com.materialkolor.scheme.DynamicScheme
 import com.materialkolor.scheme.SchemeContent
@@ -86,6 +88,29 @@ object ColorSeed {
 
     /** The `#RRGGBB` display form of an ARGB colour (alpha is not part of the seed UI). */
     fun format(argb: Int): String = "#%06X".format(argb and 0xFFFFFF)
+}
+
+/**
+ * Maps a document colour choice onto a resolved role colour; a portable
+ * `#RRGGBB` / `#AARRGGBB` custom value parses through the same grammar as the
+ * seed colour, and an unparseable value falls back deterministically.
+ */
+fun resolveStyleColorChoice(choice: StyleColorChoice, colors: ColorTokens): Color = when (choice.role) {
+    StyleColorRole.ON_SURFACE -> colors.onSurface
+    StyleColorRole.ON_SURFACE_VARIANT -> colors.onSurfaceVariant
+    StyleColorRole.PRIMARY -> colors.primary
+    StyleColorRole.SECONDARY -> colors.secondary
+    StyleColorRole.TERTIARY -> colors.tertiary
+    StyleColorRole.ERROR -> colors.error
+    StyleColorRole.CUSTOM -> choice.customHex?.trim()?.takeIf(ColorSeed.pattern::matches)?.let(::parseColorHex)
+        ?: colors.onSurface
+}
+
+private fun parseColorHex(hex: String): Color {
+    val digits = hex.substring(1)
+    val value = digits.toLong(16)
+    val argb = if (digits.length == 6) (0xFF000000L or value).toInt() else value.toInt()
+    return Color(argb)
 }
 
 /**

@@ -30,8 +30,6 @@ private class CountingPlayer : OmniPlayer {
     override fun setDuckLinear(multiplier: Float) = Unit
     override fun setMono(enabled: Boolean) = Unit
     override fun setPeq(config: PeqConfig?) = Unit
-    override fun fadePause() = Unit
-    override fun fadeResume() = Unit
     override fun applyEngineConfig(config: EngineConfig) = Unit
     override fun setStreamResolver(resolver: StreamResolver) = Unit
     override fun setListener(listener: OmniPlayerListener?) = Unit

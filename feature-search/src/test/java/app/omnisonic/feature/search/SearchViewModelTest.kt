@@ -69,6 +69,14 @@ class SearchViewModelTest {
             plays += entries to startEntriesIndex
         }
 
+        override suspend fun playShuffled(
+            entries: List<PlaybackQueueEntry>,
+            sourceType: String?,
+            sourceData: String?,
+        ) {
+            plays += entries to 0
+        }
+
         override fun playOrPause() = Unit
         override fun pause() = Unit
         override fun resume() = Unit

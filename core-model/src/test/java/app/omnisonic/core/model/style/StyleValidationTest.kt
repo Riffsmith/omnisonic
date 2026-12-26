@@ -6,13 +6,14 @@ import org.junit.jupiter.api.Test
 class StyleValidationTest {
 
     private fun document(
-        schemaVersion: String? = "1",
+        schemaVersion: String? = "4",
         id: String? = "\"style-id\"",
         name: String? = "\"Style name\"",
         app: String? = "{}",
         home: String? = "{}",
         pages: String? = "{}",
         nowPlaying: String? = "{}",
+        navigation: String? = "{}",
     ): String {
         val fields = buildList {
             schemaVersion?.let { add("\"schemaVersion\":$it") }
@@ -22,6 +23,7 @@ class StyleValidationTest {
             home?.let { add("\"home\":$it") }
             pages?.let { add("\"pages\":$it") }
             nowPlaying?.let { add("\"nowPlaying\":$it") }
+            navigation?.let { add("\"navigation\":$it") }
         }
         return fields.joinToString(separator = ",", prefix = "{", postfix = "}")
     }
@@ -153,11 +155,11 @@ class StyleValidationTest {
 
     @Test
     fun `a future schema version is rejected with the version in the message`() {
-        val rejected = rejected(document(schemaVersion = "2"))
+        val rejected = rejected(document(schemaVersion = "5"))
 
         assertThat(rejected.errors).hasSize(1)
         assertThat(rejected.firstMessage)
-            .isEqualTo("schemaVersion: unsupported schema version 2; this build reads version 1")
+            .isEqualTo("schemaVersion: unsupported schema version 5; this build reads version 4")
     }
 
     @Test
@@ -166,12 +168,12 @@ class StyleValidationTest {
 
         assertThat(rejected.errors).hasSize(1)
         assertThat(rejected.firstMessage)
-            .isEqualTo("schemaVersion: unsupported schema version 0; this build reads version 1")
+            .isEqualTo("schemaVersion: unsupported schema version 0; this build reads version 4")
     }
 
     @Test
     fun `a schema version encoded as a string is rejected`() {
-        val rejected = rejected(document(schemaVersion = "\"1\""))
+        val rejected = rejected(document(schemaVersion = "\"4\""))
 
         assertThat(rejected.errors).hasSize(1)
         assertThat(rejected.firstMessage).isEqualTo("schemaVersion: expected number, got string")

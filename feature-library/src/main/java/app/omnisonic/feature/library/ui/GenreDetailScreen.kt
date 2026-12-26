@@ -12,6 +12,7 @@ import app.omnisonic.feature.library.browse.BrowseUiState
 import app.omnisonic.feature.library.detail.DetailKind
 import app.omnisonic.feature.library.detail.DetailUiState
 import app.omnisonic.feature.library.detail.DetailViewModel
+import app.omnisonic.style.OmnisonicTheme
 
 /**
  * Genre detail (UI_SPEC.md §3.5): placeholder header (genres carry no art)
@@ -29,8 +30,9 @@ fun GenreDetailScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val geometry = libraryGeometry(DetailKind.GENRE.trackList())
     when (val current = state) {
-        DetailUiState.Loading -> DetailLoadingBody()
+        DetailUiState.Loading -> DetailLoadingBody(geometry)
         DetailUiState.Missing -> DetailMissingBody(onBack)
         DetailUiState.Error -> DetailErrorBody(onRetry)
         is DetailUiState.Genre -> Column(modifier = modifier.fillMaxSize()) {
@@ -42,13 +44,15 @@ fun GenreDetailScreen(
                     ?.let { pluralMeta(R.plurals.detail_meta_songs, it) },
                 onPlay = onPlayAll,
                 onShuffle = onShuffle,
+                headerThumbnail = OmnisonicTheme.tokens.library.headerThumbnails.genre,
             )
             when (val tracks = current.tracks) {
-                BrowseUiState.Loading -> DetailLoadingBody()
+                BrowseUiState.Loading -> DetailLoadingBody(geometry)
                 BrowseUiState.Empty -> DetailEmptyTracksBody()
                 BrowseUiState.Error -> DetailErrorBody(onRetryTracks)
                 is BrowseUiState.Content -> TrackListBody(
                     content = tracks,
+                    geometry = geometry,
                     onPlayFrom = onPlayFrom,
                     onLoadMore = onLoadMore,
                 )

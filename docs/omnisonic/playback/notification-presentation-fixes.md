@@ -53,7 +53,7 @@ icon, session `artworkData` fix),
 
 ## Implementation status (2026-11-17) — implemented, JVM-verified, device gate OPEN
 
-All of A1/A2/A3 are in the working tree (uncommitted). No device was attached
+All of A1/A2/A3 are in the working tree (uncommitted at the time; committed 2026-12-06 in `a6e796d`). No device was attached
 (`adb devices` empty), so every visual/silence claim below is `[UNKNOWN device]`.
 
 **Chosen options (the brief's open questions, decided here):**

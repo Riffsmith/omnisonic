@@ -257,6 +257,22 @@ class DownloadExportTransferTest : DatabaseTestBase() {
     }
 
     @Test
+    fun `an unavailable public export resolver retries instead of leaving the row waiting`() = runDbTest {
+        setup()
+        val row = seedExportRow()
+        store.available = false
+        server.enqueue(MockResponse().setBody(Buffer().write(payload)).setHeader("ETag", "\"v1\""))
+
+        val result = engine(mediaSource(server.url("/stream").toString())).transfer(claim())
+
+        assertThat(result).isEqualTo(
+            DownloadTransferResult.Retry(DownloadTransferFailure.EXPORT_FAILED, DownloadStatus.PENDING),
+        )
+        assertThat(store.documents).isEmpty()
+        assertThat(downloadDao.selectById(row.id)!!.errorCount).isEqualTo(1)
+    }
+
+    @Test
     fun `an export copy failure retries and the next attempt publishes exactly one document`() = runDbTest {
         setup()
         val row = seedExportRow()

@@ -51,7 +51,7 @@ Links: `../playback/notification-presentation-fixes.md` (the other P1 cluster),
 
 ## Implementation status (2026-11-17) — implemented, JVM-verified, device gate OPEN
 
-B1 and B2 are in the working tree (uncommitted). No device attached, so the
+B1 and B2 are in the working tree (uncommitted at the time; committed 2026-12-06 in `a6e796d`). No device attached, so the
 IME/bars behaviour is `[UNKNOWN device]`.
 
 **Chosen options (the brief's open questions, decided here):**

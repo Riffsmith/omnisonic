@@ -1,6 +1,6 @@
-# Style schema v1 — `style-schema.md`
+# Style schema v4 — `style-schema.md`
 
-Purpose: pin the typed, immutable `schemaVersion 1` style document that Omnisonic stores, validates, writes and edits. This revision covers the Phase 9 TODO 1a model (field inventory for `app`, `home`, `pages` and `nowPlaying`, value-token vocabulary, every default, the `schemaVersion`/`id`/`name` envelope) plus the TODO 1b tree-first decoder with its path-qualified validation contract, the TODO 1c canonical writer with its normalization entry point, and the TODO 1d ordered migration chain.
+Purpose: pin the typed, immutable style document that Omnisonic stores, validates, writes and edits; this revision is `schemaVersion 4` (schema v1 envelope, v2 compact-player chrome, v3 style-driven navigation and system-bar protection, v4 Library lists, chrome and row metadata). This revision covers the Phase 9 TODO 1a model (field inventory for `app`, `home`, `pages` and `nowPlaying`, value-token vocabulary, every default, the `schemaVersion`/`id`/`name` envelope) plus the TODO 1b tree-first decoder with its path-qualified validation contract, the TODO 1c canonical writer with its normalization entry point, and the TODO 1d ordered migration chain.
 
 How derived: own design for Phase 9 (`.agents/plans/phase-9-tasks.md` TODO 1a/1b), constrained by the document contract in `style-format.md` §3/§4 (D-64), the Phase 5 token surface in `style/src/main/java/app/omnisonic/style/StyleTokens.kt`, the current mini-player/now-playing layout in `:feature-library`, and the roadmap's narrowed v1 scope. The model and decoder are pure Kotlin in `:core-model` (`app.omnisonic.core.model.style`) with no Android or Compose types, because the document must be decodable, comparable and testable on the JVM before any UI exists. The decoder uses a tree-only Moshi adapter and hand-written field readers (D-68).
 
@@ -20,15 +20,16 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
-| `schemaVersion` | `Int` | `1` (`StyleDocument.CURRENT_SCHEMA_VERSION`) | The only version marker (D-64). |
+| `schemaVersion` | `Int` | `4` (`StyleDocument.CURRENT_SCHEMA_VERSION`) | The only version marker (D-64). |
 | `id` | `String` | none | Required identity for the file name, active pointer and Phase 10 link. A decoder must reject its absence (TODO 1b). |
 | `name` | `String` | none | Presentation only; duplicates are allowed because identity is `id`. |
 | `app` | `StyleApp` | `StyleApp()` | Application-wide appearance. |
 | `home` | `StyleHome` | `StyleHome()` | Ordered, hideable Home composition. |
 | `pages` | `StylePages` | `StylePages()` | Per-library list presentation. |
 | `nowPlaying` | `StyleNowPlaying` | `StyleNowPlaying()` | Compact and expanded player composition. |
+| `navigation` | `StyleNavigation` | `StyleNavigation()` | Shell tabs, bar/rail type, inversion, transparency, floating bar, system-bar protection and Settings shortcuts (D-125). |
 
-- [VERIFIED — D-64] The keys are camelCase and the seven envelope names are fixed for v1; no JSON-in-strings, delimited list, ordinal enum or third-party container field is representable.
+- [VERIFIED — D-64/D-125] The keys are camelCase and the eight envelope names are fixed; no JSON-in-strings, delimited list, ordinal enum or third-party container field is representable.
 - [INFERRED] `id`/`name` deliberately have no model-level defaults so a decoder cannot silently construct a nameless document; an empty-string value is a decoder rejection, not a model default. Invalid-field policy belongs to TODO 1b.
 - [VERIFIED — source] The model performs no cross-field validation. Type/range/enum rejection, unknown-key warnings and future-version handling are TODO 1b's decoder and TODO 1d's migrator, so the model cannot disagree with them.
 
@@ -78,9 +79,9 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 - [VERIFIED — source] Order is list order; hiding is `visible = false` in the same list, so the editor's "hidden rows" view needs no second ordering field and TODO 7a's reorder/hide operations are pure list edits.
 - [INFERRED] Home content is still the Phase 5 placeholder (`ShellPlaceholders.kt`), so the four-section default is the v1 vocabulary TODO 7a will render, not a copy of an implemented screen. Per-row header/data/card geometry from the reference format stays out of v1 (D-64's narrowed baseline).
 
-### 1.4 `pages`
+### 1.4 `pages` (schema v4, UI spec 03; D-126)
 
-[VERIFIED — source] `StylePages` carries one `StyleListLayout` each for `albums`, `artists`, `genres`, `songs` and `playlists` — the five current `LibrarySection` ids.
+[VERIFIED — source] `StylePages` carries one `StyleListLayout` each for the five Library sections — `albums`, `artists`, `genres`, `songs`, `playlists` — and five detail surfaces — `albumTracks`, `artistAlbums`, `artistSongs`, `genreSongs`, `playlistTracks`. It also carries four presentation objects: `headerThumbnails`, `collapsed`, `chrome` and `metadata`.
 
 `StyleListLayout`:
 
@@ -89,8 +90,24 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 | `columns` | `OrientationPair<Int>` | portrait `3`, landscape `5` |
 | `spacingDp` | `OrientationPair<Float>` | portrait `8`, landscape `8` |
 
-- [VERIFIED — source] `:style` resolves each list's pair into `ResolvedLibraryLayout` (`ResolvedListGeometry` columns + spacing per orientation); the built-in document's 3/5 columns and 8/8 spacing are its own values, and no global grid token exists (D-121).
-- [INFERRED] Every list type carries the pair, including the song list, because TODO 7b requires "every list type has a pair" and a later display-mode change can consume the same shape without a schema bump.
+- [VERIFIED — source] `:style` resolves each list's pair into `ResolvedLibraryLayout` (`ResolvedListGeometry` columns + spacing per orientation) for all ten surfaces; the built-in document's 3/5 columns and 8/8 spacing are its own values, and no global grid token exists (D-121).
+- [VERIFIED — source/test, UI spec 03] Columns are ignored on the five new detail surfaces (`albumTracks`, `artistAlbums`, `artistSongs`, `genreSongs`, `playlistTracks`); row surfaces use `spacingDp` as top and bottom row padding, and `artistAlbums` uses it as the artist strip's horizontal gap. `songs` keeps D-102: no column stepper and no spacing consumer.
+- [VERIFIED — source] Every list type carries the pair because TODO 7b requires "every list type has a pair" and a later display-mode change can consume the same shape without a schema bump.
+
+`StyleHeaderThumbnails` (defaults all `ROUNDED`):
+
+| Field | Type | Default |
+|---|---|---|
+| `album` | `HeaderThumbnailStyle` | `ROUNDED` |
+| `artist` | `HeaderThumbnailStyle` | `ROUNDED` |
+| `genre` | `HeaderThumbnailStyle` | `ROUNDED` |
+| `playlist` | `HeaderThumbnailStyle` | `ROUNDED` |
+
+`HeaderThumbnailStyle` is closed to `SQUARE`, `ROUNDED`, `CIRCLE`, `HIDDEN`; `ROUNDED` uses the existing `shapes.cover` corner (8 dp), `SQUARE` is 0 dp, `CIRCLE` is half the detail art size, and `HIDDEN` removes the art area and spacer (`style-layout.md` §Library).
+
+`StyleCollapsedDefaults`: `artistAlbums` and `artistSongs`, both `Boolean`, default `false` (sections start expanded). `StyleLibraryChrome`: `showItemCount`, `Boolean`, default `true` (Library section headers keep today's count). `StyleRowMetadata`: `songInfo: List<RowInfoField>`, default empty, 0–2 unique fields in display order. `RowInfoField` is closed to `CODEC`, `BITRATE`, `SAMPLE_RATE`, `FILE_FORMAT`, `YEAR`, `GENRE`, `PLAY_COUNT`, `LAST_PLAYED`; there is no `NONE` token (the editor's None choice removes a field).
+
+- [VERIFIED — source/test] Decoder rules: absent new fields take model defaults; unknown keys inside any new object warn and drop; wrong types reject at the path; unknown `HeaderThumbnailStyle`/`RowInfoField` tokens reject via the closed enum vocabulary; `pages.metadata.songInfo` must be an array of at most 2 entries with no duplicates, reporting `value <n> is out of range 0..2` at the array path and duplicate errors at the indexed path. Existing column and spacing ranges stay `1..12` and `0..64`. No semantic-validation rule was added.
 
 ### 1.5 `nowPlaying`
 
@@ -128,7 +145,7 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 
 `StyleTextBlock`: `template` (`String`, default `""`), `alignment` (`TextAlignment`, default `START`), `maxLines` (`Int`, default `1`). [VERIFIED — source/test, TODO 8b] `template` carries the exact grammar of `style-nowplaying.md` §2.1 — literal text plus `%title%`/`%artist%`/`%album%`, `%%` literal — validated at decode by `StyleTemplate.validate` with the `<...>.template` path; the 0..256 length bound is decoder policy (§5).
 
-`StyleProgress`: `appearance` (`ProgressAppearance`, default `SLIDER`), `heightDp` (`Float`, default `4f`), `showRemainingTime` (`Boolean`, default `false`).
+`StyleProgress`: `appearance` (`ProgressAppearance`, default `SLIDER`), `heightDp` (`Float`, default `4f`), `showRemainingTime` (`Boolean`, default `false`), `color` (`StyleColorChoice?`, default `null`), `invertColors` (`Boolean`, default `false`). [VERIFIED — source/test, UI spec 06] `color = null` keeps the resolver's `progressActive` role; `invertColors = true` swaps the track and active colours at resolution. Both fields are shared by compact and expanded players.
 
 - [VERIFIED — source, TODO 8d] The document keeps the single `heightDp` field and its `0..64` decode range; **resolution** clamps that value into the render range of the selected appearance (hairline `1..8` dp, slider `1..64` dp, `ProgressTokens` in `:style`). The clamps are presentation policy with no schema presence, so they can change without a `schemaVersion` bump. Colours and label typography are not document fields: they come from the existing `colors.progressTrack`/`colors.progressActive` and `typography.caption` roles (`style-nowplaying.md` §4).
 
@@ -136,7 +153,39 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 - [VERIFIED — source/test, TODO 4R1/D-105] The now-playing *fidelity* defaults were corrected to the shipped screens (F-02): the compact play/pause is `DEFAULT`/`MEDIUM` because the mini bar uses plain `IconButton`s, which is also why compact text stays start-aligned at one line and compact progress keeps `showRemainingTime = false`; the expanded composition centres a two-line title and one-line subtitle and always shows remaining time, while expanded play/pause stays `FILLED`/`LARGE` (the shipped `FilledIconButton` is enlarged). `StyleOrientationTest.now-playing defaults match the shipped mini-player and player screens` pins these values; built-in assets use the same corrected values.
 - [VERIFIED — source/test, TODO 8a] Blocks intentionally describe major areas only; per-block params (template, button slots, progress styling, background) live in dedicated fields so a block entry stays a stable ordering unit. Decode rejects a duplicate block kind with an indexed path (`nowPlaying.expanded.portrait.blocks[3]: duplicate block kind 'QUEUE'; …`) and an unknown kind with the closed-vocabulary error — no warn-and-drop (F-19, D-64/D-68 with no exception). Semantic validation (D-90, RQ-10 = A) additionally requires, in the compact composition and in each expanded orientation, a visible `CONTROLS` block and a `PLAY_PAUSE` button slot; a violation rejects the whole document at `nowPlaying.<composition>.blocks` / `.buttons`, so write, import and restore inherit it because they all re-decode. The placeholder/template grammar shipped with TODO 8b (§2.1 of `style-nowplaying.md`): every `text`/`topBar.text` block's `template` is validated at decode like the D-90 rules, so write, import and restore inherit it the same way. TODO 8c adds the action rules (§3 of `style-nowplaying.md`): a button action outside `PlayerActionRegistry.SUPPORTED_ACTIONS` (`FAVORITE`, `SLEEP_TIMER`) rejects at its indexed `.action` path, and a duplicate non-`NONE` action rejects there too (first occurrence named); repeated `NONE` slots stay valid.
 
-### 1.6 Backdrop layers
+#### 1.5a Compact player chrome (schema v2, UI spec 06)
+
+[VERIFIED — source/test] `StyleCompactPlayer` gains `geometry` (`StyleCompactGeometry`), `thumbnail` (`StyleThumbnail`), `seek` (`StyleSeek`) and `buttonColor` (`StyleColorChoice?`, default `null`). `StyleCompactGeometry`: `size` (`CompactPlayerSize`, default `DEFAULT`), `margins` (`StyleInsets`, all `0f`), `cornerRadiusDp` (`Float`, default `0f`), `leftHanded` (`Boolean`, default `false`). `StyleThumbnail`: `shape` (`ThumbnailShape`, default `ROUNDED`), `cornerPercent` (`Float?`, default `null`), `clickTogglesPlayPause` (`Boolean`, default `false`), `showPauseButton` (`Boolean`, default `false`), `rotation` (`ThumbnailRotation`, default `NONE`). `StyleSeek`: `backSeconds` (`Int`, default `10`), `forwardSeconds` (`Int`, default `10`). Shared types live in `StyleCommon.kt`: `StyleColorChoice(role: StyleColorRole = ON_SURFACE, customHex: String? = null)`, `StyleColorRole` (`ON_SURFACE`, `ON_SURFACE_VARIANT`, `PRIMARY`, `SECONDARY`, `TERTIARY`, `ERROR`, `CUSTOM`), `StyleInsets(top, start, end, bottom)`. Closed vocabularies: `CompactPlayerSize` (`SMALL`, `DEFAULT`, `LARGE`), `ThumbnailShape` (`SQUARE`, `ROUNDED`, `CIRCLE`), `ThumbnailRotation` (`NONE`, `SLOW`, `FAST`).
+
+- [VERIFIED — source] `cornerPercent = null` means the thumbnail keeps the resolver's `shapes.cover` corner, so the default bar and its golden do not move; `SQUARE` resolves to 0 dp, `CIRCLE` resolves to a circle, and a `ROUNDED` percent resolves to that percentage of `imagery.listThumbSize`.
+- [VERIFIED — source] Expanded players keep the old key set. The compact-only keys inside `expanded.portrait`/`expanded.landscape` warn as unknown and are dropped. The writer emits `compact` keys in order `blocks`, `buttons`, `text`, `progress`, `topBar`, `geometry`, `thumbnail`, `seek`, `buttonColor`, writes progress keys as `appearance`, `heightDp`, `showRemainingTime`, `color`, `invertColors`, and serializes nulls explicitly (`cornerPercent: null`, `buttonColor: null`, `color: null`). Floating, animated-artwork, adaptive-primary-colour, swipe-to-skip and progress-buffer fields are deliberately absent from v2 because the renderer cannot paint them; the decoder warns and drops them as unknown keys and the editor presents disabled capability-gated controls (UI spec 06 §3/§7).
+- [VERIFIED — source/test] Decoder rules: all new fields are optional and take the model default when absent; missing sub-keys inside an existing object take that sub-key's default. Ranges: margins `0..64`, `cornerRadiusDp` `0..48`, `cornerPercent` `0..50`, `backSeconds`/`forwardSeconds` `5..60`. A `CUSTOM` choice requires a `#RRGGBB`/`#AARRGGBB` `customHex` (`seedColorPattern`); a non-`CUSTOM` choice with a non-null `customHex` rejects at `...customHex` with `customHex is only valid with role CUSTOM`. Unknown keys inside the new objects warn and drop; wrong types, unknown enum tokens and out-of-range values reject with a path-qualified message. Semantic validation is unchanged (compact still rejects `QUEUE`/`LYRICS`, non-hairline progress and remaining time).
+- [VERIFIED — source/test] Tier B fields (floating surface/protection/shadow, animated artwork preference, adaptive primary colour, swipe-to-skip, progress buffer) have **no** v2 fields and are not decoded, written or edited (`style-nowplaying.md` §7 gaps); the converter warns and drops their studied input keys.
+
+### 1.6 Navigation (schema v3, D-125)
+
+[VERIFIED — source] `StyleNavigation` is the sole authority for shell navigation. The old DataStore tab/override keys are retired and are never copied into a style.
+
+| Field | Type | Default |
+|---|---|---|
+| `tabs` | `List<StyleTabEntry>` | `HOME`, `LIBRARY`, `SEARCH`, `SETTINGS`, all visible |
+| `type` | `OrientationPair<NavigationType>` | portrait `BOTTOM_BAR`, landscape `NAVIGATION_RAIL` |
+| `inverted` | `Boolean` | `false` |
+| `transparency` | `Float` | `0` |
+| `floatingBar` | `StyleFloatingBar` | `enabled=false`, `fullWidth=false`, `horizontalPaddingDp=16` |
+| `statusBar` | `StyleSystemBarProtection` | `enabled=false`, `transparency=0` |
+| `navigationBar` | `StyleSystemBarProtection` | `enabled=false`, `transparency=0` |
+| `settingsShortcut` | `StyleSettingsShortcut` | `home=false`, `library=false` |
+
+- `StyleTabEntry`: `tab: NavTab` and `visible: Boolean = true`. `NavTab` is closed to `HOME`, `LIBRARY`, `SEARCH`, `SETTINGS`; no source spelling is stored.
+- `NavigationType` is closed to `BOTTOM_BAR`, `NAVIGATION_RAIL`. Portrait `NAVIGATION_RAIL` is rejected with `navigation.type.portrait: Rail is only available in landscape`.
+- `tabs` must be non-empty, contain at most four entries, and contain each tab at most once; empty and duplicate entries reject at the indexed path.
+- Semantic validation (shared by decode, writer re-decode and the editor pre-check) requires at least one visible `HOME` or `LIBRARY`, and requires Settings reachability through either a visible `SETTINGS` tab or an enabled `settingsShortcut` on a visible `HOME` or `LIBRARY` screen. Failure to meet either rule rejects at `navigation.tabs`.
+- Decode ranges: `transparency`, `statusBar.transparency` and `navigationBar.transparency` are `0..1`; `floatingBar.horizontalPaddingDp` is `0..32`.
+- Runtime effects are resolution, not schema: bar transparency maps to `surfaces.navBar.alpha = 1 - transparency`; `floatingBar` applies to the bottom bar only; the rail is always docked; system-bar protection is a non-interactive shell-root layer painted in the style background colour with separate status/navigation switches. Icon appearance follows the existing system-bar rule.
+- Defaults preserve today’s shell: bottom bar in portrait, rail in landscape, all four tabs visible, no inversion/transparency/floating bar/protection/shortcuts.
+
+### 1.7 Backdrop layers
 
 [VERIFIED — source] `StyleBackdrop` mirrors D-13's ordered layer stack in document form: `extent` (`BackdropExtent`, default `NOW_PLAYING`) plus a required `layers` list. It exists because `:core-model` cannot depend on the Compose-bearing `:style` module; TODO 8e maps each `Style*BackdropLayer` onto `BackdropStack`.
 
@@ -161,7 +210,7 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 - [VERIFIED — source] Defaults are constructor defaults on the model types, not a separate default-document constant, so the decoder can omit absent keys and still produce a fully resolved document in TODO 1b, and the merger's "absent key falls through" rule (TODO 2b) has one authoritative value per field.
 - [VERIFIED — source] Every default is taken from an existing Phase 5 token, the implemented screen it describes, or D-13; nothing is a new hard-coded look. The single `[INFERRED]` default family is the four Home sections (§1.3), noted there.
 - [VERIFIED — source/test, TODO 4R1/D-105] The `nowPlaying` defaults were re-derived from the shipped `MiniPlayerBar`/`NowPlayingScreen` (§1.5) rather than from the previous constructor values; this is a default-value correction, not a schema-shape or `schemaVersion` change.
-- [VERIFIED — source] `schemaVersion` defaults to `1` but is not enforced by the constructor: an unknown future version must reach the migrator's loud failure (TODO 1d), not fail during object construction.
+- [VERIFIED — source] `schemaVersion` defaults to `3` but is not enforced by the constructor: an unknown future version must reach the migrator's loud failure (TODO 1d), not fail during object construction.
 - [INFERRED] Keeping defaults on the types means a per-field reset in TODO 5 can restore the default by omitting the field during merge, with no editor-side default table to drift.
 
 ## 3. Naming
@@ -171,7 +220,7 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 - [VERIFIED — source/test] Every model property is lower camelCase and matches `^[a-z][A-Za-z0-9]*$`; no key contains a dot, so no reference dotted-lowercase spelling (`albums.list.display.columns.landscape`) is representable. `StyleNamingTest.model keys are camelCase and never dotted` walks every model class.
 - [VERIFIED — source/test] No model key equals a bare reference section marker (`a`, `d`, `i`, `ci`); `model keys avoid reference section markers` pins this.
 - [VERIFIED — D-64] Orientation pairs are structural (`OrientationPair.portrait`/`.landscape`). There is no `columnsPortrait`/`columnsLandscape` sibling pair anywhere; `StyleOrientationTest.orientation pairs are structural fields...` asserts the field shape.
-- [VERIFIED — source] The envelope keys are exactly `schemaVersion`, `id`, `name`, `app`, `home`, `pages`, `nowPlaying`.
+- [VERIFIED — source] The envelope keys are exactly `schemaVersion`, `id`, `name`, `app`, `home`, `pages`, `nowPlaying`, `navigation`.
 
 ### 3.2 Value tokens
 
@@ -193,6 +242,8 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 | `ControlButtonSize` | `SMALL`, `MEDIUM`, `LARGE` |
 | `TextAlignment` | `START`, `CENTER`, `END` |
 | `ProgressAppearance` | `SLIDER`, `HAIRLINE` |
+| `HeaderThumbnailStyle` | `SQUARE`, `ROUNDED`, `CIRCLE`, `HIDDEN` |
+| `RowInfoField` | `CODEC`, `BITRATE`, `SAMPLE_RATE`, `FILE_FORMAT`, `YEAR`, `GENRE`, `PLAY_COUNT`, `LAST_PLAYED` |
 | `BackdropLayerKind` | `SOLID`, `GRADIENT`, `ALBUM_ART`, `BLUR`, `GRAIN`, `VIGNETTE`, `GRADIENT_MESH` |
 | `BackdropBlendMode` | `NORMAL`, `MULTIPLY`, `SCREEN`, `OVERLAY` |
 | `BackdropColor` | `BACKGROUND`, `SURFACE`, `SURFACE_DIM`, `SURFACE_CONTAINER_LOW`, `SURFACE_CONTAINER`, `SURFACE_CONTAINER_HIGH`, `SCRIM`, `PRIMARY` |
@@ -217,20 +268,21 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 | Input | Result |
 |---|---|
 | Malformed/trailing JSON or a non-object root | `Rejected` with `$: malformed JSON: …` / `$: expected object, got <type>` |
-| Integer `schemaVersion` other than `1` | `Rejected` immediately, `schemaVersion: unsupported schema version N; this build reads version 1` |
+| Integer `schemaVersion` other than the current version | `Rejected` immediately, `schemaVersion: unsupported schema version N; this build reads version 4` |
 | Wrong type, unknown enum token, out-of-range value, missing required key | `Rejected` after the walk, every error retained; `firstMessage` is the first in document order |
 | Unknown keys only | `Decoded` with one `unknown key dropped` warning per key |
 | Valid v1 | `Decoded` with an empty warning list |
 
-- [VERIFIED — source/test] **Required envelope:** all seven keys are required. `id`/`name` must be non-blank strings; `app`/`home`/`pages`/`nowPlaying` must be objects; `schemaVersion` must be the integer `1`. A missing key reports `required field is missing`. [INFERRED] Identity and presentation have no model default, and a document without a version cannot be migrated safely (TODO 1d); requiring the four section objects keeps an empty style from arriving as a silent success.
+- [VERIFIED — source/test] **Required envelope:** all eight keys are required. `id`/`name` must be non-blank strings; `app`/`home`/`pages`/`nowPlaying`/`navigation` must be objects; `schemaVersion` must be the current integer version. A missing key reports `required field is missing`. [INFERRED] Identity and presentation have no model default, and a document without a version cannot be migrated safely (TODO 1d); requiring the section objects keeps an empty style from arriving as a silent success.
 - [VERIFIED — source] **Field defaults inside a present object:** an absent nested key falls back to the model's constructor default, the same value TODO 2b's merge falls through to. An explicit `null` is accepted only for `fontFamilies.title|body|lyrics|nav` and `nowPlaying.background`; elsewhere it is a wrong-type error. [INFERRED] A present orientation pair must carry both `portrait` and `landscape`; a missing orientation is `required field is missing` rather than a per-orientation silent fallback, because the pair is the structural unit D-64 chose.
 - [VERIFIED — source/test] **Numbers:** the tree adapter yields `Double` for every JSON number. `Int` fields accept only integral values (`2` and `2.0` both decode; `2.5` is `expected an integer`).
 - [VERIFIED — source/test] **Backdrop layers** dispatch on the required `kind` token; each kind validates its own key set plus `kind`, `alpha`, `blend`. A present `background` requires a non-empty `layers` array.
 - [VERIFIED — source/test] **Enum values decode by constant name only** (`ColorSource.entries`, `PlayerAction.entries`, …). No ordinal, lowercase alias or third-party spelling is accepted.
+- [VERIFIED — source/test, v4] **Library additions decode optionally:** the five new list layouts and the four presentation objects default when absent or omitted sub-keys; unknown keys inside them warn and drop; wrong types and unknown enum tokens reject at the path; `pages.metadata.songInfo` rejects more than two entries or duplicate fields (§1.4).
 - [VERIFIED — source/test, TODO 8b] **Template strings** are validated at decode wherever a `text` block appears (`nowPlaying.*.text.*` and `nowPlaying.*.topBar.text.*`): length 0..256, then the grammar scan — `%%` is a literal, `%name%` must name one of `%title%`/`%artist%`/`%album%`, and an unterminated `%` rejects (§5). Because the writer re-decodes its output, an invalid template fails `StyleWriter.write` as a whole.
 - [VERIFIED — source/test] Unknown keys are read past and dropped: the decoder constructs the document from known keys only, so `app.mystery` disappears while its warning stays.
 - [VERIFIED — source] Decoding is pure, deterministic and I/O-free: the same text yields the same document, warnings and errors in the same order; no Android type is referenced.
-- [VERIFIED — source] Document order of the decoded result follows the envelope (`id`, `name`, `app`, `home`, `pages`, `nowPlaying`), so `firstMessage` is stable across runs.
+- [VERIFIED — source] Document order of the decoded result follows the envelope (`id`, `name`, `app`, `home`, `pages`, `nowPlaying`, `navigation`), so `firstMessage` is stable across runs.
 - [VERIFIED — source] The version gate above is unchanged by TODO 1d: `StyleMigrator` reads the version and runs steps on the tree before this decoder, so a document only reaches `decode` once it is at the build's version (§7).
 
 ## 5. Errors
@@ -255,6 +307,8 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 | `requires a PLAY_PAUSE slot in the visible CONTROLS block (D-90)` | `nowPlaying.compact.buttons: …` |
 | `action '<ACTION>' is not supported (D-89)` | `nowPlaying.compact.buttons[1].action: action 'FAVORITE' is not supported (D-89)` |
 | `duplicate action '<ACTION>'; each non-NONE action appears at most once (first at [n])` | `nowPlaying.compact.buttons[2].action: …` |
+| `value <n> is out of range 0..2` | `pages.metadata.songInfo: value 3 is out of range 0..2` |
+| `duplicate row info field '<FIELD>'; each field appears at most once (first at [n])` | `pages.metadata.songInfo[1]: duplicate row info field 'CODEC'; each field appears at most once (first at [0])` |
 | `malformed JSON: <parser message>` | `$: malformed JSON: …` |
 | `unknown key dropped` (warning) | `app.effects.mystery: unknown key dropped` |
 
@@ -262,8 +316,9 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 
 | Field | Range |
 |---|---|
-| `pages.*.columns.portrait/landscape` | 1..12 |
-| `pages.*.spacingDp.portrait/landscape` | 0..64 |
+| `pages.*.columns.portrait/landscape` (all ten list surfaces) | 1..12 |
+| `pages.*.spacingDp.portrait/landscape` (all ten list surfaces) | 0..64 |
+| `pages.metadata.songInfo` | 0..2 unique fields |
 | `app.effects.overlayAlpha` | 0..1 |
 | `app.effects.tiltParallaxMaxOffsetDp` | 0..64 |
 | `…text.title/subtitle.maxLines` | 1..4 |
@@ -272,6 +327,13 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 | layer `alpha`, gradient `artTint`, grain `density`, vignette `strength`, mesh `intensity` | 0..1 |
 | album-art `scale` | 0.1..4 |
 | blur `radiusDp` | 0..128 |
+| compact `geometry.margins.{top,start,end,bottom}` | 0..64 |
+| compact `geometry.cornerRadiusDp` | 0..48 |
+| compact `thumbnail.cornerPercent` (when non-null) | 0..50 |
+| compact `seek.backSeconds`, `seek.forwardSeconds` | 5..60 |
+| `navigation.transparency`, `statusBar.transparency`, `navigationBar.transparency` | 0..1 |
+| `navigation.floatingBar.horizontalPaddingDp` | 0..32 |
+| `navigation.tabs` | 1..4, unique tabs |
 
 - [INFERRED] Ranges are decoder policy rather than model invariants: they reject values no screen can render while keeping the model constructible for code that already holds a valid value. They are deliberately conservative and may widen in a later child without a schema bump, because a wider range still accepts every existing document.
 - [VERIFIED — source/test] A rejection exposes no partially decoded document; `StyleDecodeResult.Rejected` carries errors only. An unsupported version stops the walk, so a future document's fields cannot produce misleading warnings.
@@ -282,8 +344,8 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 
 [VERIFIED — source/test] `StyleWriter.write(document)` returns `StyleWriteResult.Written(text)` or `.Failed(errors)`, and `StyleNormalizer.normalize(text)` is the text entry point (decode → document → writer) returning the same result type. Serialization uses Moshi's `JsonWriter` over a `Buffer` with `setIndent("  ")` and `setSerializeNulls(true)`, so indent, escaping and the closing brace do not depend on the platform or on map iteration order (`style-format.md` §3.4, D-64/D-69).
 
-- [VERIFIED — source] **Envelope order** is `schemaVersion`, `id`, `name`, `app`, `home`, `pages`, `nowPlaying`.
-- [VERIFIED — source] **Per-section order** is fixed by the writer's call order: `app` = `colorSource`, `seedColor`, `darkMode`, `colorPalette`, `colorContrast`, `cornerScale`, `fontFamilies` (`title`, `body`, `lyrics`, `nav`), `effects` (`quality`, `progressiveBlur`, `overlayAlpha`, `legibilityShield`, `artColorFollowing`, `audioReactive`, `tiltParallax`, `tiltParallaxMaxOffsetDp`); `home.sections[]` = `section`, `visible`; `pages` = `albums`, `artists`, `genres`, `songs`, `playlists`, each with `columns`, `spacingDp`, each pair `portrait`, `landscape`; `nowPlaying` = `compact`, `expanded`, `background`, the expanded pair `portrait`, `landscape`, a player `blocks`, `buttons`, `text`, `progress`, `topBar` (`text` with the two text blocks), a block `kind`, `visible`, a button `action`, `style`, `size`, a text block `template`, `alignment`, `maxLines`, `progress` `appearance`, `heightDp`, `showRemainingTime`, a backdrop `extent`, `layers`, and a layer `kind`, its kind-specific fields, `alpha`, `blend`.
+- [VERIFIED — source] **Envelope order** is `schemaVersion`, `id`, `name`, `app`, `home`, `pages`, `nowPlaying`, `navigation`.
+- [VERIFIED — source] **Per-section order** is fixed by the writer's call order: `app` = `colorSource`, `seedColor`, `darkMode`, `colorPalette`, `colorContrast`, `cornerScale`, `fontFamilies` (`title`, `body`, `lyrics`, `nav`), `effects` (`quality`, `progressiveBlur`, `overlayAlpha`, `legibilityShield`, `artColorFollowing`, `audioReactive`, `tiltParallax`, `tiltParallaxMaxOffsetDp`); `home.sections[]` = `section`, `visible`; `pages` = `albums`, `artists`, `genres`, `songs`, `playlists`, `albumTracks`, `artistAlbums`, `artistSongs`, `genreSongs`, `playlistTracks` (each with `columns`, `spacingDp`, each pair `portrait`, `landscape`), `headerThumbnails` (`album`, `artist`, `genre`, `playlist`), `collapsed` (`artistAlbums`, `artistSongs`), `chrome` (`showItemCount`), `metadata` (`songInfo` as an array, empty as `[]`); `nowPlaying` = `compact`, `expanded`, `background`, the expanded pair `portrait`, `landscape`, a player `blocks`, `buttons`, `text`, `progress`, `topBar` (`text` with the two text blocks), a block `kind`, `visible`, a button `action`, `style`, `size`, a text block `template`, `alignment`, `maxLines`, `progress` `appearance`, `heightDp`, `showRemainingTime`, a backdrop `extent`, `layers`, and a layer `kind`, its kind-specific fields, `alpha`, `blend`; `navigation` = `tabs` (`tab`, `visible`), `type` (portrait, landscape), `inverted`, `transparency`, `floatingBar` (`enabled`, `fullWidth`, `horizontalPaddingDp`), `statusBar` and `navigationBar` (`enabled`, `transparency`), `settingsShortcut` (`home`, `library`).
 - [VERIFIED — source] **Fully resolved:** every field of every section is written, including defaults and every list element's complete object. An empty list is written as `[]`; a `null` `fontFamilies.*` or `background` is written as `null` rather than omitted, because a null font family means the platform default and a null background means the resolver's default stack.
 - [VERIFIED — source/test] **Numbers:** `Int` fields are written as integers. A `Float` field is written as the shortest decimal that reads back as the same float (`Float.toString()`, trailing `.0` removed) and emitted through a decimal number value so `JsonWriter` writes those digits instead of re-formatting a `Double`. Fractions stay fractions (`0.05`, `7.5`, `1.25`) and integral floats lose the suffix (`20`, `12`, `2`).
 - [VERIFIED — source/test] **Indent and newline:** two spaces per depth and exactly one trailing `\n` after the closing brace.
@@ -309,7 +371,7 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 
 | Input version | Result |
 |---|---|
-| `> targetVersion` | `Failed` immediately: `schemaVersion: unsupported schema version N; this build reads version 1`; no fallback, no destructive rewrite |
+| `> targetVersion` | `Failed` immediately: `schemaVersion: unsupported schema version N; this build reads version 4`; no fallback, no destructive rewrite |
 | `== targetVersion` | `Migrated(text)` with the input text byte-identical — the current document is neither re-serialized nor normalized here |
 | `< targetVersion` | steps run in ascending order; the migrated tree is serialized once and, when the target is this build's version, decoded by §4 before it is returned |
 
@@ -325,7 +387,22 @@ Links: `style-format.md` (file scope and v1 contract), `style-loader.md` (TODO 2
 - [VERIFIED — source] The database stays v3 with exactly `MIGRATION_1_2`/`MIGRATION_2_3`; style versioning is document-level only.
 - [UNKNOWN] The real v2 field set and any on-device load of a migrated profile — no real v2 exists and no device was attached.
 
-[VERIFIED — test] Evidence: `StyleMigrationTest` (10 cases: current-version passthrough, synthetic v1→v2, a synthetic 0→1 migration path with valid and invalid output, declaration-order independence, failing step, future-version rejection, missing step, skipped step, duplicate step, migrated text through the decoder and writer). `:core-model` is 111/0/0/0 in both debug and release (2026-11-23 audit gate).
+### 7.4 Schema v2 (UI spec 06)
+
+- [VERIFIED — source] `StyleDocument.CURRENT_SCHEMA_VERSION = 2`. `StyleMigrations.ALL` holds exactly one `1 -> 2` step and `StyleMigrator` uses it by default, so `StyleRepository`, `StyleImportService` and `Backrestorer` paths migrate without changes. The step replaces `geometry`, `thumbnail`, `seek` and `buttonColor` on an existing `nowPlaying.compact` with their defaults, sets `color = null` and `invertColors = false` on every existing `progress` object, creates no missing section/object and leaves every other key untouched; the migrator stamps `schemaVersion = 2`.
+- [VERIFIED — source/test] The seven built-in assets in `style/src/main/assets/styles/` are canonical v2 writer output; `BuiltinStyleAssetsTest` asserts `schemaVersion == 2`, zero warnings and that `builtin-default` resolves exactly to `DefaultStyleTokens`. `StyleMigrationTest` covers a literal v1 document migrating to v2 with defaults, equality with the equivalent v2 document, migrated write/decode, and future version 3 rejection.
+
+[VERIFIED — test] Evidence: `StyleMigrationTest` covers the retained `1 -> 2` step and the `2 -> 3` step, migrated text through the decoder and writer, and future-version 4 rejection.
+
+### 7.5 Schema v3 (D-125)
+
+- [VERIFIED — source] `StyleDocument.CURRENT_SCHEMA_VERSION = 3`. `StyleMigrations.ALL` keeps the `1 -> 2` step and adds one `2 -> 3` step that inserts the default `navigation` object; it does not alter other sections. Future version 4 rejects with `this build reads version 3`.
+- [VERIFIED — source/test] The seven built-in assets in `style/src/main/assets/styles/` were canonical v3 writer output with default navigation; `builtin-default` resolved to `DefaultStyleTokens`. The converter emitted schema v3 with default navigation and kept its existing warnings.
+
+### 7.6 Schema v4 (UI spec 03, D-126)
+
+- [VERIFIED — source] `StyleDocument.CURRENT_SCHEMA_VERSION = 4`. `StyleMigrations.ALL` keeps `1 -> 2` and `2 -> 3` and adds one `3 -> 4` step: under an existing `pages` object it inserts only missing keys — the five new list layouts with default columns/spacing, `headerThumbnails`, `collapsed`, `chrome` and `metadata` — and never overwrites existing keys, never creates a missing `pages` object, and never copies album geometry. Future version 5 rejects with `this build reads version 4`.
+- [VERIFIED — source/test] The seven built-in assets in `style/src/main/assets/styles/` are canonical v4 writer output with defaults unchanged (including the new `pages` objects and five detail surfaces); `builtin-default` resolves exactly to `DefaultStyleTokens`. The converter emits schema v4 with the default new `pages` fields and unchanged warnings.
 
 ## 8. Boundaries
 

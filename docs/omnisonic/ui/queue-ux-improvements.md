@@ -66,7 +66,7 @@ after the fix lands), `progress/KNOWN_ISSUES.md`.
   the two screen behaviours and their test coverage change.## Implementation status
 
 **Implemented + JVM-verified (2026-11-18); device acceptance pending.** Both
-standalone P1 behaviours are in the working tree, uncommitted:
+standalone P1 behaviours are in the working tree (uncommitted at the time; committed 2026-12-06 in `a6e796d`):
 
 - **Undo on remove:** `QueuePlayer.insertEntry` / `QueueCommandPort.insertIntoQueue`
   restore a row without any transport call; `QueueViewModel` captures the entry,

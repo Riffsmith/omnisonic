@@ -13,9 +13,11 @@ import app.omnisonic.core.data.style.StyleResetScope
 import app.omnisonic.core.data.style.StyleRevision
 import app.omnisonic.core.data.style.StyleTextResult
 import app.omnisonic.core.data.style.styleRevisionOf
+import app.omnisonic.core.model.style.HeaderThumbnailStyle
 import app.omnisonic.core.model.style.HomeSection
 import app.omnisonic.core.model.style.NowPlayingBlock
 import app.omnisonic.core.model.style.NowPlayingBlockKind
+import app.omnisonic.core.model.style.RowInfoField
 import app.omnisonic.core.model.style.StyleControlButton
 import app.omnisonic.core.model.style.StyleDocument
 import app.omnisonic.core.model.style.StyleIssue
@@ -25,7 +27,9 @@ import app.omnisonic.core.model.style.StyleTextBlocks
 import app.omnisonic.style.LibraryList
 import app.omnisonic.style.ResolvedListGeometry
 import app.omnisonic.style.columnsFor
+import app.omnisonic.style.spacingFor
 import app.omnisonic.style.withColumnStep
+import app.omnisonic.style.withSpacingStep
 import app.omnisonic.style.withSectionMoved
 import app.omnisonic.style.withSectionVisibility
 import kotlinx.coroutines.sync.Mutex
@@ -806,7 +810,7 @@ class StyleEditorCommands(
         offset: Int,
     ): StyleMutationResult {
         val isLandscape = orientation == StyleEditorLibraryOrientation.LANDSCAPE
-        val path = "pages.${list.name.lowercase()}.columns.${if (isLandscape) "landscape" else "portrait"}"
+        val path = "pages.${list.documentKey}.columns.${orientation.jsonKey}"
         val loaded = when (val read = repository.read(target.id)) {
             is StyleReadResult.Loaded -> read
             is StyleReadResult.NotFound -> return StyleMutationResult.NotFound(target.id)
@@ -822,12 +826,237 @@ class StyleEditorCommands(
             return rejected(
                 target.id,
                 path,
-                "the ${list.name.lowercase()} columns are already at the " +
+                "the ${list.documentKey} columns are already at the " +
                     "${if (offset < 0) "minimum" else "maximum"} of the renderable range",
             )
         }
         return commitEdit(target) { document ->
             document.copy(pages = document.pages.withColumnStep(list, isLandscape, offset))
+        }
+    }
+
+    /**
+     * Steps one Library surface's spacing one dp in one orientation through
+     * [commitEdit]. The `:style` seam clamps into the decoder's renderable range
+     * and keeps every other surface and the column pair untouched; a non-unit
+     * step, or a step the bounds leave unchanged, is refused before any write.
+     */
+    suspend fun stepLibrarySpacing(
+        target: StyleEditTarget,
+        list: LibraryList,
+        orientation: StyleEditorLibraryOrientation,
+        offset: Int,
+    ): StyleMutationResult {
+        val isLandscape = orientation == StyleEditorLibraryOrientation.LANDSCAPE
+        val path = "pages.${list.documentKey}.spacingDp.${orientation.jsonKey}"
+        val loaded = when (val read = repository.read(target.id)) {
+            is StyleReadResult.Loaded -> read
+            is StyleReadResult.NotFound -> return StyleMutationResult.NotFound(target.id)
+            is StyleReadResult.Rejected -> return StyleMutationResult.Rejected(target.id, read.errors)
+            is StyleReadResult.Unreadable -> return StyleMutationResult.Failed(target.id, read.detail)
+            is StyleReadResult.InvalidId -> return invalidId(target.id)
+        }
+        if (offset != -1 && offset != 1) {
+            return rejected(target.id, path, "the row spacing can only change by one dp at a time")
+        }
+        val current = loaded.document.pages.spacingFor(list, isLandscape)
+        val next = current + offset
+        val bounds = ResolvedListGeometry.RENDERABLE_SPACING
+        if (next < bounds.start.value || next > bounds.endInclusive.value) {
+            return rejected(
+                target.id,
+                path,
+                "the ${list.documentKey} spacing is already at the " +
+                    "${if (offset < 0) "minimum" else "maximum"} of the renderable range",
+            )
+        }
+        return commitEdit(target) { document ->
+            document.copy(
+                pages = document.pages.withSpacingStep(list, isLandscape, offset.toFloat()),
+            )
+        }
+    }
+
+    /** Sets one detail header's thumbnail style; an unchanged choice writes nothing. */
+    suspend fun setHeaderThumbnail(
+        target: StyleEditTarget,
+        header: StyleEditorLibraryHeader,
+        style: HeaderThumbnailStyle,
+    ): StyleMutationResult {
+        val path = "pages.headerThumbnails.${header.key}"
+        val loaded = when (val read = repository.read(target.id)) {
+            is StyleReadResult.Loaded -> read
+            is StyleReadResult.NotFound -> return StyleMutationResult.NotFound(target.id)
+            is StyleReadResult.Rejected -> return StyleMutationResult.Rejected(target.id, read.errors)
+            is StyleReadResult.Unreadable -> return StyleMutationResult.Failed(target.id, read.detail)
+            is StyleReadResult.InvalidId -> return invalidId(target.id)
+        }
+        if (loaded.document.pages.headerThumbnails.styleFor(header) == style) {
+            return rejected(target.id, path, "the ${header.key} header already uses that thumbnail style")
+        }
+        return commitEdit(target) { document ->
+            document.copy(
+                pages = document.pages.copy(
+                    headerThumbnails = document.pages.headerThumbnails.withStyle(header, style),
+                ),
+            )
+        }
+    }
+
+    /** Sets one artist-page section's collapsed default; an unchanged value writes nothing. */
+    suspend fun setLibraryCollapsed(
+        target: StyleEditTarget,
+        section: StyleEditorLibraryCollapsedSection,
+        collapsed: Boolean,
+    ): StyleMutationResult {
+        val path = "pages.collapsed.${section.key}"
+        val loaded = when (val read = repository.read(target.id)) {
+            is StyleReadResult.Loaded -> read
+            is StyleReadResult.NotFound -> return StyleMutationResult.NotFound(target.id)
+            is StyleReadResult.Rejected -> return StyleMutationResult.Rejected(target.id, read.errors)
+            is StyleReadResult.Unreadable -> return StyleMutationResult.Failed(target.id, read.detail)
+            is StyleReadResult.InvalidId -> return invalidId(target.id)
+        }
+        if (loaded.document.pages.collapsed.isCollapsed(section) == collapsed) {
+            return rejected(target.id, path, "the ${section.key} section already has that state")
+        }
+        return commitEdit(target) { document ->
+            document.copy(
+                pages = document.pages.copy(
+                    collapsed = document.pages.collapsed.withCollapsed(section, collapsed),
+                ),
+            )
+        }
+    }
+
+    /** Shows or hides the Library section item count; an unchanged choice writes nothing. */
+    suspend fun setLibraryShowItemCount(
+        target: StyleEditTarget,
+        visible: Boolean,
+    ): StyleMutationResult {
+        val path = "pages.chrome.showItemCount"
+        val loaded = when (val read = repository.read(target.id)) {
+            is StyleReadResult.Loaded -> read
+            is StyleReadResult.NotFound -> return StyleMutationResult.NotFound(target.id)
+            is StyleReadResult.Rejected -> return StyleMutationResult.Rejected(target.id, read.errors)
+            is StyleReadResult.Unreadable -> return StyleMutationResult.Failed(target.id, read.detail)
+            is StyleReadResult.InvalidId -> return invalidId(target.id)
+        }
+        if (loaded.document.pages.chrome.showItemCount == visible) {
+            return rejected(target.id, path, "the Library item count already has that state")
+        }
+        return commitEdit(target) { document ->
+            document.copy(
+                pages = document.pages.copy(
+                    chrome = document.pages.chrome.copy(showItemCount = visible),
+                ),
+            )
+        }
+    }
+
+    /** Sets the ordered row-info song fields (at most two, unique); unchanged/invalid writes nothing. */
+    suspend fun setLibrarySongInfo(
+        target: StyleEditTarget,
+        fields: List<RowInfoField>,
+    ): StyleMutationResult {
+        val path = "pages.metadata.songInfo"
+        if (fields.size > MAX_SONG_INFO_FIELDS) {
+            return rejected(target.id, path, "at most two row info fields can be shown")
+        }
+        if (fields.distinct().size != fields.size) {
+            return rejected(target.id, path, "each row info field can be shown only once")
+        }
+        val loaded = when (val read = repository.read(target.id)) {
+            is StyleReadResult.Loaded -> read
+            is StyleReadResult.NotFound -> return StyleMutationResult.NotFound(target.id)
+            is StyleReadResult.Rejected -> return StyleMutationResult.Rejected(target.id, read.errors)
+            is StyleReadResult.Unreadable -> return StyleMutationResult.Failed(target.id, read.detail)
+            is StyleReadResult.InvalidId -> return invalidId(target.id)
+        }
+        if (loaded.document.pages.metadata.songInfo == fields) {
+            return rejected(target.id, path, "the row info fields already have that value")
+        }
+        return commitEdit(target) { document ->
+            document.copy(
+                pages = document.pages.copy(
+                    metadata = document.pages.metadata.copy(songInfo = fields),
+                ),
+            )
+        }
+    }
+
+    /**
+     * Shows or hides the remaining-time label on one expanded player surface.
+     * Compact has no control; an unchanged value writes nothing.
+     */
+    suspend fun setShowRemainingTime(
+        target: StyleEditTarget,
+        surface: StyleEditorPlayerSurface,
+        enabled: Boolean,
+    ): StyleMutationResult {
+        if (surface == StyleEditorPlayerSurface.COMPACT) {
+            return rejected(
+                target.id,
+                "nowPlaying.compact.progress.showRemainingTime",
+                "the compact player does not offer a remaining-time control",
+            )
+        }
+        val path = when (surface) {
+            StyleEditorPlayerSurface.EXPANDED_PORTRAIT ->
+                "nowPlaying.expanded.portrait.progress.showRemainingTime"
+
+            StyleEditorPlayerSurface.EXPANDED_LANDSCAPE ->
+                "nowPlaying.expanded.landscape.progress.showRemainingTime"
+
+            StyleEditorPlayerSurface.COMPACT -> error("compact handled above")
+        }
+        val loaded = when (val read = repository.read(target.id)) {
+            is StyleReadResult.Loaded -> read
+            is StyleReadResult.NotFound -> return StyleMutationResult.NotFound(target.id)
+            is StyleReadResult.Rejected -> return StyleMutationResult.Rejected(target.id, read.errors)
+            is StyleReadResult.Unreadable -> return StyleMutationResult.Failed(target.id, read.detail)
+            is StyleReadResult.InvalidId -> return invalidId(target.id)
+        }
+        val current = when (surface) {
+            StyleEditorPlayerSurface.EXPANDED_PORTRAIT ->
+                loaded.document.nowPlaying.expanded.portrait.progress.showRemainingTime
+
+            StyleEditorPlayerSurface.EXPANDED_LANDSCAPE ->
+                loaded.document.nowPlaying.expanded.landscape.progress.showRemainingTime
+
+            StyleEditorPlayerSurface.COMPACT -> error("compact handled above")
+        }
+        if (current == enabled) {
+            return rejected(target.id, path, "the remaining time already has that state")
+        }
+        return commitEdit(target) { document ->
+            when (surface) {
+                StyleEditorPlayerSurface.EXPANDED_PORTRAIT -> document.copy(
+                    nowPlaying = document.nowPlaying.copy(
+                        expanded = document.nowPlaying.expanded.copy(
+                            portrait = document.nowPlaying.expanded.portrait.copy(
+                                progress = document.nowPlaying.expanded.portrait.progress.copy(
+                                    showRemainingTime = enabled,
+                                ),
+                            ),
+                        ),
+                    ),
+                )
+
+                StyleEditorPlayerSurface.EXPANDED_LANDSCAPE -> document.copy(
+                    nowPlaying = document.nowPlaying.copy(
+                        expanded = document.nowPlaying.expanded.copy(
+                            landscape = document.nowPlaying.expanded.landscape.copy(
+                                progress = document.nowPlaying.expanded.landscape.progress.copy(
+                                    showRemainingTime = enabled,
+                                ),
+                            ),
+                        ),
+                    ),
+                )
+
+                StyleEditorPlayerSurface.COMPACT -> document
+            }
         }
     }
 
@@ -1005,6 +1234,7 @@ class StyleEditorCommands(
 
     private companion object {
         const val HOME_SECTIONS_PATH = "home.sections"
+        const val MAX_SONG_INFO_FIELDS = 2
         const val ID_ATTEMPTS = 8
         const val NAME_PATH = "name"
         const val COPY_ATTEMPTS = 3

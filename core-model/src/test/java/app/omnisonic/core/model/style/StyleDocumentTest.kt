@@ -15,7 +15,7 @@ class StyleDocumentTest {
             StyleDocument(
                 id = "style-id",
                 name = "Style name",
-                schemaVersion = 1,
+                schemaVersion = 4,
                 app = StyleApp(
                     colorSource = ColorSource.SYSTEM,
                     seedColor = "#7CC4FF",
@@ -130,9 +130,9 @@ class StyleDocumentTest {
     )
 
     @Test
-    fun `the envelope schema version is pinned at v1`() {
-        assertThat(StyleDocument.CURRENT_SCHEMA_VERSION).isEqualTo(1)
-        assertThat(StyleDocument(id = "id", name = "name").schemaVersion).isEqualTo(1)
+    fun `the envelope schema version is pinned at v4`() {
+        assertThat(StyleDocument.CURRENT_SCHEMA_VERSION).isEqualTo(4)
+        assertThat(StyleDocument(id = "id", name = "name").schemaVersion).isEqualTo(4)
     }
 
     @Test

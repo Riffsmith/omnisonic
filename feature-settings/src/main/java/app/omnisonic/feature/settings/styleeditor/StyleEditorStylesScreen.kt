@@ -203,6 +203,17 @@ fun StyleEditorStylesScreen(
                     StyleEditorCommandKind.MOVE_SECTION,
                     StyleEditorCommandKind.SET_SECTION_VISIBLE,
                     StyleEditorCommandKind.SET_LIBRARY_COLUMNS,
+                    StyleEditorCommandKind.SET_LIBRARY_SPACING,
+                    StyleEditorCommandKind.SET_LIBRARY_HEADER_THUMBNAIL,
+                    StyleEditorCommandKind.SET_LIBRARY_COLLAPSED,
+                    StyleEditorCommandKind.SET_LIBRARY_ITEM_COUNT,
+                    StyleEditorCommandKind.SET_LIBRARY_SONG_INFO,
+                    StyleEditorCommandKind.RESET_LIBRARY_FIELD,
+                    StyleEditorCommandKind.RESET_LIBRARY,
+                    StyleEditorCommandKind.SET_SHOW_REMAINING_TIME,
+                    StyleEditorCommandKind.RESET_SHOW_REMAINING_TIME,
+                    StyleEditorCommandKind.EDIT_NAVIGATION,
+                    StyleEditorCommandKind.RESET_NAVIGATION,
                     -> Unit
                 }
             }

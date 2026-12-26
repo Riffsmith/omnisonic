@@ -145,7 +145,7 @@ class MediaStoreExportDocumentStoreTest {
                 MediaStoreExportDocumentStore.downloadsCollection(),
                 match { values ->
                     values.getAsInteger(MediaStore.MediaColumns.IS_PENDING) == 1 &&
-                        values.getAsInteger(MediaStore.Audio.Media.IS_MUSIC) == 0 &&
+                        !values.containsKey("is_music") &&
                         values.getAsString(MediaStore.MediaColumns.RELATIVE_PATH) == ExportNaming.RELATIVE_PATH &&
                         values.getAsString(MediaStore.MediaColumns.MIME_TYPE) == request.mimeType &&
                         values.getAsString(MediaStore.MediaColumns.DISPLAY_NAME) == request.displayName

@@ -9,6 +9,10 @@ interface AudioFocusOwner {
     /** Returns whether the request was granted. */
     fun requestFocus(): Boolean
     fun abandonFocus()
+
+    /** Clears a focus-caused pause when the user pauses playback. */
+    fun onUserPause() = Unit
+
     fun release()
 }
 

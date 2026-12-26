@@ -6,7 +6,7 @@ import java.io.IOException
 import java.math.BigDecimal
 
 /**
- * Canonical v1 writer: a document becomes normalized text with a fixed key
+ * Canonical writer: a document becomes normalized text with a fixed key
  * order per section, stable number formatting, two-space indent and a single
  * trailing newline (`docs/omnisonic/style/style-schema.md` §Normalized form).
  *
@@ -20,6 +20,19 @@ object StyleWriter {
     private const val INDENT = "  "
 
     fun write(document: StyleDocument): StyleWriteResult {
+        // The compact player has no independent fixed top bar (T8A-02). The
+        // decoder drops a stored custom topBar for legacy migration, but a
+        // document built in memory must not write one back invisibly.
+        if (document.nowPlaying.compact.topBar != StyleTopBar()) {
+            return StyleWriteResult.Failed(
+                listOf(
+                    StyleIssue(
+                        stylePath("nowPlaying.compact", "topBar"),
+                        COMPACT_TOP_BAR_MESSAGE,
+                    ),
+                ),
+            )
+        }
         val text = try {
             encode(document)
         } catch (failure: UnrepresentableValue) {
@@ -58,6 +71,44 @@ object StyleWriter {
             name("home").writeHome(document.home)
             name("pages").writePages(document.pages)
             name("nowPlaying").writeNowPlaying(document.nowPlaying)
+            name("navigation").writeNavigation(document.navigation)
+        }
+    }
+
+    private fun JsonWriter.writeNavigation(navigation: StyleNavigation) {
+        writeObject {
+            name("tabs").writeArray {
+                navigation.tabs.forEach { entry ->
+                    writeObject {
+                        name("tab").value(entry.tab.name)
+                        name("visible").value(entry.visible)
+                    }
+                }
+            }
+            name("type").writeObject {
+                name("portrait").value(navigation.type.portrait.name)
+                name("landscape").value(navigation.type.landscape.name)
+            }
+            name("inverted").value(navigation.inverted)
+            name("transparency").number(navigation.transparency)
+            name("floatingBar").writeObject {
+                name("enabled").value(navigation.floatingBar.enabled)
+                name("fullWidth").value(navigation.floatingBar.fullWidth)
+                name("horizontalPaddingDp").number(navigation.floatingBar.horizontalPaddingDp)
+            }
+            name("statusBar").writeSystemBarProtection(navigation.statusBar)
+            name("navigationBar").writeSystemBarProtection(navigation.navigationBar)
+            name("settingsShortcut").writeObject {
+                name("home").value(navigation.settingsShortcut.home)
+                name("library").value(navigation.settingsShortcut.library)
+            }
+        }
+    }
+
+    private fun JsonWriter.writeSystemBarProtection(protection: StyleSystemBarProtection) {
+        writeObject {
+            name("enabled").value(protection.enabled)
+            name("transparency").number(protection.transparency)
         }
     }
 
@@ -108,6 +159,29 @@ object StyleWriter {
             name("genres").writeListLayout(pages.genres)
             name("songs").writeListLayout(pages.songs)
             name("playlists").writeListLayout(pages.playlists)
+            name("albumTracks").writeListLayout(pages.albumTracks)
+            name("artistAlbums").writeListLayout(pages.artistAlbums)
+            name("artistSongs").writeListLayout(pages.artistSongs)
+            name("genreSongs").writeListLayout(pages.genreSongs)
+            name("playlistTracks").writeListLayout(pages.playlistTracks)
+            name("headerThumbnails").writeObject {
+                name("album").value(pages.headerThumbnails.album.name)
+                name("artist").value(pages.headerThumbnails.artist.name)
+                name("genre").value(pages.headerThumbnails.genre.name)
+                name("playlist").value(pages.headerThumbnails.playlist.name)
+            }
+            name("collapsed").writeObject {
+                name("artistAlbums").value(pages.collapsed.artistAlbums)
+                name("artistSongs").value(pages.collapsed.artistSongs)
+            }
+            name("chrome").writeObject {
+                name("showItemCount").value(pages.chrome.showItemCount)
+            }
+            name("metadata").writeObject {
+                name("songInfo").writeArray {
+                    pages.metadata.songInfo.forEach { field -> value(field.name) }
+                }
+            }
         }
     }
 
@@ -126,13 +200,7 @@ object StyleWriter {
 
     private fun JsonWriter.writeNowPlaying(nowPlaying: StyleNowPlaying) {
         writeObject {
-            name("compact").writePlayer(
-                nowPlaying.compact.blocks,
-                nowPlaying.compact.buttons,
-                nowPlaying.compact.text,
-                nowPlaying.compact.progress,
-                nowPlaying.compact.topBar,
-            )
+            name("compact").writeCompactPlayer(nowPlaying.compact)
             name("expanded").writeObject {
                 name("portrait").writePlayer(
                     nowPlaying.expanded.portrait.blocks,
@@ -153,6 +221,41 @@ object StyleWriter {
         }
     }
 
+    private fun JsonWriter.writeCompactPlayer(player: StyleCompactPlayer) {
+        writeObject {
+            name("blocks").writeBlocks(player.blocks)
+            name("buttons").writeButtons(player.buttons)
+            name("text").writeTextBlocks(player.text)
+            name("progress").writeProgress(player.progress)
+            name("topBar").writeObject {
+                name("text").writeTextBlocks(player.topBar.text)
+            }
+            name("geometry").writeObject {
+                name("size").value(player.geometry.size.name)
+                name("margins").writeObject {
+                    name("top").number(player.geometry.margins.top)
+                    name("start").number(player.geometry.margins.start)
+                    name("end").number(player.geometry.margins.end)
+                    name("bottom").number(player.geometry.margins.bottom)
+                }
+                name("cornerRadiusDp").number(player.geometry.cornerRadiusDp)
+                name("leftHanded").value(player.geometry.leftHanded)
+            }
+            name("thumbnail").writeObject {
+                name("shape").value(player.thumbnail.shape.name)
+                name("cornerPercent").nullableNumber(player.thumbnail.cornerPercent)
+                name("clickTogglesPlayPause").value(player.thumbnail.clickTogglesPlayPause)
+                name("showPauseButton").value(player.thumbnail.showPauseButton)
+                name("rotation").value(player.thumbnail.rotation.name)
+            }
+            name("seek").writeObject {
+                name("backSeconds").number(player.seek.backSeconds)
+                name("forwardSeconds").number(player.seek.forwardSeconds)
+            }
+            name("buttonColor").writeColorChoice(player.buttonColor)
+        }
+    }
+
     private fun JsonWriter.writePlayer(
         blocks: List<NowPlayingBlock>,
         buttons: List<StyleControlButton>,
@@ -161,32 +264,57 @@ object StyleWriter {
         topBar: StyleTopBar,
     ) {
         writeObject {
-            name("blocks").writeArray {
-                blocks.forEach { block ->
-                    writeObject {
-                        name("kind").value(block.kind.name)
-                        name("visible").value(block.visible)
-                    }
-                }
-            }
-            name("buttons").writeArray {
-                buttons.forEach { button ->
-                    writeObject {
-                        name("action").value(button.action.name)
-                        name("style").value(button.style.name)
-                        name("size").value(button.size.name)
-                    }
-                }
-            }
+            name("blocks").writeBlocks(blocks)
+            name("buttons").writeButtons(buttons)
             name("text").writeTextBlocks(text)
-            name("progress").writeObject {
-                name("appearance").value(progress.appearance.name)
-                name("heightDp").number(progress.heightDp)
-                name("showRemainingTime").value(progress.showRemainingTime)
-            }
+            name("progress").writeProgress(progress)
             name("topBar").writeObject {
                 name("text").writeTextBlocks(topBar.text)
             }
+        }
+    }
+
+    private fun JsonWriter.writeBlocks(blocks: List<NowPlayingBlock>) {
+        writeArray {
+            blocks.forEach { block ->
+                writeObject {
+                    name("kind").value(block.kind.name)
+                    name("visible").value(block.visible)
+                }
+            }
+        }
+    }
+
+    private fun JsonWriter.writeButtons(buttons: List<StyleControlButton>) {
+        writeArray {
+            buttons.forEach { button ->
+                writeObject {
+                    name("action").value(button.action.name)
+                    name("style").value(button.style.name)
+                    name("size").value(button.size.name)
+                }
+            }
+        }
+    }
+
+    private fun JsonWriter.writeProgress(progress: StyleProgress) {
+        writeObject {
+            name("appearance").value(progress.appearance.name)
+            name("heightDp").number(progress.heightDp)
+            name("showRemainingTime").value(progress.showRemainingTime)
+            name("color").writeColorChoice(progress.color)
+            name("invertColors").value(progress.invertColors)
+        }
+    }
+
+    private fun JsonWriter.writeColorChoice(choice: StyleColorChoice?) {
+        if (choice == null) {
+            nullValue()
+            return
+        }
+        writeObject {
+            name("role").value(choice.role.name)
+            name("customHex").nullableString(choice.customHex)
         }
     }
 
@@ -257,6 +385,10 @@ object StyleWriter {
 
     private fun JsonWriter.nullableString(value: String?) {
         if (value == null) nullValue() else value(value)
+    }
+
+    private fun JsonWriter.nullableNumber(value: Float?) {
+        if (value == null) nullValue() else number(value)
     }
 
     private fun JsonWriter.number(value: Int) {

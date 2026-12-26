@@ -336,12 +336,41 @@ class SubsonicLibrarySyncerTest : DatabaseTestBase() {
         val outcome = syncer(provider).runDiffSync()
 
         assertThat(outcome.albumsProcessed).isEqualTo(1)
-        assertThat(provider.requestedOffsets).containsExactly(0)
+        assertThat(provider.requestedOffsets).containsExactly(0, 0)
         assertThat(albumDao.selectByProvider(1).map { it.externalId }).containsExactly("alb-new")
 
         val status = syncStatusDao.selectByProvider(1)!!
         assertThat(status.lastDiffSyncAt).isEqualTo(7_000)
         assertThat(status.lastSyncResult).isEqualTo(SubsonicLibrarySyncer.RESULT_OK)
+    }
+
+    @Test
+    fun `diff sync uses the newest watermark when the full sync is older`() = runDbTest {
+        newProvider(id = 1)
+        syncStatusDao.upsert(
+            SyncStatusEntity(
+                id = 0,
+                providerId = 1,
+                lastFullSyncAt = 3_000,
+                lastDiffSyncAt = 5_000,
+                lastSyncResult = 1,
+            ),
+        )
+
+        val provider = FakeMediaProvider().apply {
+            albumPages[0] = listOf(
+                ProviderAlbum(externalId = "alb-new", title = "Fresh", createdAtMs = 9_000),
+                ProviderAlbum(externalId = "alb-mid", title = "Middle", createdAtMs = 4_000),
+                ProviderAlbum(externalId = "alb-old", title = "Stale", createdAtMs = 1_000),
+            )
+            albumDetails["alb-new"] = ProviderAlbumDetails(ProviderAlbum(externalId = "alb-new", title = "Fresh"))
+            directories["alb-new"] = ProviderDirectory(externalId = "alb-new")
+        }
+
+        val outcome = syncer(provider).runDiffSync()
+
+        assertThat(outcome.albumsProcessed).isEqualTo(1)
+        assertThat(albumDao.selectByProvider(1).map { it.externalId }).containsExactly("alb-new")
     }
 
     @Test

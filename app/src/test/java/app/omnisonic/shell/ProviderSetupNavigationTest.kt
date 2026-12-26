@@ -197,8 +197,6 @@ private fun onboardingShellState(): ShellUiState = ShellUiState(
     startRoute = ShellRoutes.PROVIDER_SETUP,
     onboardingComplete = false,
     hasProvider = false,
-    portraitNavOverride = null,
-    landscapeNavOverride = null,
 )
 
 private fun completedShellState(): ShellUiState = ShellUiState(
@@ -206,8 +204,6 @@ private fun completedShellState(): ShellUiState = ShellUiState(
     startRoute = OnboardingGate.HOME_ROUTE,
     onboardingComplete = true,
     hasProvider = true,
-    portraitNavOverride = null,
-    landscapeNavOverride = null,
 )
 
 /** Bottom-bar items carry Role.Tab; the settings screen's tab rows do not. */

@@ -59,11 +59,11 @@ class BuiltinStyleAssetsTest {
     }
 
     @Test
-    fun everyAssetDecodesAsValidV1WithZeroWarnings() {
+    fun everyAssetDecodesAtTheCurrentSchemaWithZeroWarnings() {
         for (file in assetFiles()) {
             val decoded = decodeAsset(file)
             assertThat(decoded.warnings).isEmpty()
-            assertThat(decoded.document.schemaVersion).isEqualTo(1)
+            assertThat(decoded.document.schemaVersion).isEqualTo(StyleDocument.CURRENT_SCHEMA_VERSION)
         }
     }
 

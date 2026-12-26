@@ -152,7 +152,7 @@ class DetailViewModelTest {
     }
 
     @Test
-    fun `shuffleAll plays then enables shuffle`() = runTest {
+    fun `shuffleAll starts the loaded rows shuffled without anchoring the first row`() = runTest {
         val controller = FakePlaybackController()
         val source = FakeDetailSource(album = album(id = 10), albumTracks = songs(3))
         val viewModel = DetailViewModel(source, controller)
@@ -160,10 +160,12 @@ class DetailViewModelTest {
 
         viewModel.shuffleAll()
 
-        assertThat(controller.plays).hasSize(1)
-        assertThat(controller.plays.single().second).isEqualTo(0)
-        assertThat(controller.shuffleCalls).containsExactly(true)
-        assertThat(controller.callOrder).containsExactly("play", "shuffle").inOrder()
+        assertThat(controller.playShuffleds).hasSize(1)
+        assertThat(controller.playShuffleds.single().map { it.externalId })
+            .containsExactly("e-1", "e-2", "e-3").inOrder()
+        assertThat(controller.plays).isEmpty()
+        assertThat(controller.shuffleCalls).isEmpty()
+        assertThat(controller.callOrder).containsExactly("playShuffled").inOrder()
     }
 
     @Test
@@ -176,6 +178,7 @@ class DetailViewModelTest {
         viewModel.playFrom(0)
 
         assertThat(controller.plays).isEmpty()
+        assertThat(controller.playShuffleds).isEmpty()
         assertThat(controller.shuffleCalls).isEmpty()
     }
 
@@ -404,6 +407,7 @@ class DetailViewModelTest {
     private class FakePlaybackController : PlaybackController {
 
         val plays = mutableListOf<Pair<List<PlaybackQueueEntry>, Int>>()
+        val playShuffleds = mutableListOf<List<PlaybackQueueEntry>>()
         val shuffleCalls = mutableListOf<Boolean>()
         val callOrder = mutableListOf<String>()
 
@@ -430,6 +434,15 @@ class DetailViewModelTest {
         ) {
             plays.add(entries to startEntriesIndex)
             callOrder.add("play")
+        }
+
+        override suspend fun playShuffled(
+            entries: List<PlaybackQueueEntry>,
+            sourceType: String?,
+            sourceData: String?,
+        ) {
+            playShuffleds.add(entries)
+            callOrder.add("playShuffled")
         }
 
         override fun playOrPause() = Unit

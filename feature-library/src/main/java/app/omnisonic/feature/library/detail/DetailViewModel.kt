@@ -106,32 +106,30 @@ class DetailViewModel @Inject constructor(
         entriesPager?.loadInitial()
     }
 
-    fun playAll() = playLoaded(startEntriesIndex = 0, shuffle = false)
+    fun playAll() = playLoaded(startEntriesIndex = 0)
 
     /** Plays from the tapped row, keeping the rest of the loaded list after it. */
     fun playFrom(rowIndex: Int) {
         val externalId = currentRowExternalId(rowIndex) ?: return
         val entries = playableEntries() ?: return
         val start = entries.indexOfFirst { it.externalId == externalId }.takeIf { it >= 0 } ?: return
-        playLoaded(entries, start, shuffle = false)
+        playLoaded(entries, start)
     }
 
-    fun shuffleAll() = playLoaded(startEntriesIndex = 0, shuffle = true)
-
-    private fun playLoaded(startEntriesIndex: Int, shuffle: Boolean) {
+    fun shuffleAll() {
         val entries = playableEntries()?.takeIf { it.isNotEmpty() } ?: return
-        playLoaded(entries, startEntriesIndex, shuffle)
+        viewModelScope.launch { controller.playShuffled(entries) }
     }
 
-    private fun playLoaded(
-        entries: List<PlaybackQueueEntry>,
-        startEntriesIndex: Int,
-        shuffle: Boolean,
-    ) {
+    private fun playLoaded(startEntriesIndex: Int) {
+        val entries = playableEntries()?.takeIf { it.isNotEmpty() } ?: return
+        playLoaded(entries, startEntriesIndex)
+    }
+
+    private fun playLoaded(entries: List<PlaybackQueueEntry>, startEntriesIndex: Int) {
         if (entries.isEmpty()) return
         viewModelScope.launch {
             controller.play(entries, startEntriesIndex.coerceIn(entries.indices))
-            if (shuffle) controller.setShuffleEnabled(true)
         }
     }
 

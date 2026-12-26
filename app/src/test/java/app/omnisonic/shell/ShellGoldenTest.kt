@@ -92,6 +92,4 @@ private fun fixedShellState(hasProvider: Boolean): ShellUiState = ShellUiState(
     startRoute = ShellRoutes.HOME,
     onboardingComplete = true,
     hasProvider = hasProvider,
-    portraitNavOverride = null,
-    landscapeNavOverride = null,
 )

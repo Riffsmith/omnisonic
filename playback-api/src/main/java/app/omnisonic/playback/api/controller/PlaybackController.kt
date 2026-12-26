@@ -32,6 +32,13 @@ interface PlaybackController : QueueCommandPort {
     val queueSources: QueueSources
 
     suspend fun play(entries: List<PlaybackQueueEntry>, startEntriesIndex: Int = 0, sourceType: String? = null, sourceData: String? = null)
+
+    /**
+     * Replaces the queue, enables shuffle and starts playback at the head of a
+     * fresh unanchored shuffle order. Used by "shuffle all" actions so the
+     * first track is not always the first row of the list.
+     */
+    suspend fun playShuffled(entries: List<PlaybackQueueEntry>, sourceType: String? = null, sourceData: String? = null)
     fun playOrPause()
     fun pause()
     fun resume()

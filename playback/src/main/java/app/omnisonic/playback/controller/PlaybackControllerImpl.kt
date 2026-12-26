@@ -103,7 +103,7 @@ class PlaybackControllerImpl(
             }
 
             override fun onPauseForFocus() {
-                pauseInternal(PauseReason.FOCUS, flushSnapshot = false, fade = false)
+                pauseInternal(PauseReason.FOCUS, flushSnapshot = false)
             }
 
             override fun onResumeAfterFocus() {
@@ -179,6 +179,20 @@ class PlaybackControllerImpl(
         startEntriesIndex: Int,
         sourceType: String?,
         sourceData: String?,
+    ) = startPlayback(entries, startEntriesIndex, sourceType, sourceData, startShuffled = false)
+
+    override suspend fun playShuffled(
+        entries: List<PlaybackQueueEntry>,
+        sourceType: String?,
+        sourceData: String?,
+    ) = startPlayback(entries, 0, sourceType, sourceData, startShuffled = true)
+
+    private suspend fun startPlayback(
+        entries: List<PlaybackQueueEntry>,
+        startEntriesIndex: Int,
+        sourceType: String?,
+        sourceData: String?,
+        startShuffled: Boolean,
     ) {
         if (released) return
         if (!focus.requestFocus()) return
@@ -186,10 +200,18 @@ class PlaybackControllerImpl(
         idle = false
         engineLoaded = true
         positionMs = 0
-        queue.setQueue(entries, startEntriesIndex, sourceType, sourceData)
+        queue.setTransportPaused(false)
+        queue.setQueue(entries, startEntriesIndex, sourceType, sourceData, startShuffled)
         val state = queue.state.value
         val entry = state.currentEntry ?: return
-        logger.info(TAG, "play: ${entries.size} entries from index $startEntriesIndex")
+        logger.info(
+            TAG,
+            if (startShuffled) {
+                "play shuffled: ${entries.size} entries"
+            } else {
+                "play: ${entries.size} entries from index $startEntriesIndex"
+            },
+        )
         events.emit(PlaybackEvent.Started(entry, state.positionMs))
         startTicker()
         publishState()
@@ -200,7 +222,7 @@ class PlaybackControllerImpl(
     }
 
     override fun pause() {
-        pauseInternal(PauseReason.USER, flushSnapshot = true, fade = true)
+        pauseInternal(PauseReason.USER, flushSnapshot = true)
     }
 
     override fun resume() {
@@ -365,27 +387,38 @@ class PlaybackControllerImpl(
         val entry = queue.state.value.currentEntry ?: return
         if (!focus.requestFocus()) return
         logger.info(TAG, "resume")
+        val liveResume = engineLoaded
         playIntent = true
         idle = false
-        if (engineLoaded) {
-            player.fadeResume()
+        queue.setTransportPaused(false)
+        if (liveResume) {
+            player.resume()
         } else {
             queue.replayCurrent()
         }
         engineLoaded = true
-        positionMs = queue.state.value.positionMs
+        // QueueState.positionMs is the persistence resume point (5 s publication
+        // granularity, 10 s floor), not a display position: a live resume seeds
+        // from the engine so the published position cannot regress to it.
+        positionMs = if (liveResume) {
+            positionReader().coerceAtLeast(0L)
+        } else {
+            queue.state.value.positionMs
+        }
         startTicker()
         events.emit(PlaybackEvent.Resumed(entry, positionMs))
         publishState()
     }
 
-    private fun pauseInternal(reason: PauseReason, flushSnapshot: Boolean, fade: Boolean) {
+    private fun pauseInternal(reason: PauseReason, flushSnapshot: Boolean) {
         if (released || !playIntent) return
         val entry = queue.state.value.currentEntry
         logger.info(TAG, "pause (${reason.name.lowercase()})")
         playIntent = false
         stopTicker()
-        if (fade) player.fadePause() else player.pause()
+        if (reason == PauseReason.USER) focus.onUserPause()
+        if (queue.setTransportPaused(true)) engineLoaded = false
+        player.pause()
         if (entry != null) events.emit(PlaybackEvent.Paused(entry, positionMs, reason))
         publishState()
         if (flushSnapshot) scope.launch { persistence.flush() }
@@ -403,6 +436,7 @@ class PlaybackControllerImpl(
             playIntent = true
             idle = false
             engineLoaded = true
+            queue.setTransportPaused(false)
             startTicker()
         }
         return true

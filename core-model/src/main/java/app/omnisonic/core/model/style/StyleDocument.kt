@@ -25,8 +25,9 @@ data class StyleDocument(
     val home: StyleHome = StyleHome(),
     val pages: StylePages = StylePages(),
     val nowPlaying: StyleNowPlaying = StyleNowPlaying(),
+    val navigation: StyleNavigation = StyleNavigation(),
 ) {
     companion object {
-        const val CURRENT_SCHEMA_VERSION: Int = 1
+        const val CURRENT_SCHEMA_VERSION: Int = 4
     }
 }

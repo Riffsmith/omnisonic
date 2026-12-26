@@ -43,7 +43,7 @@ class StyleWriterTest {
 
         assertThat(decoded.document).isEqualTo(document)
         assertThat(decoded.warnings).isEmpty()
-        assertThat(text).contains("\"schemaVersion\": 1")
+        assertThat(text).contains("\"schemaVersion\": 4")
         assertThat(text).contains("\"fontFamilies\": {")
         assertThat(text).contains("\"title\": null")
         assertThat(text).contains("\"background\": null")
@@ -63,6 +63,7 @@ class StyleWriterTest {
             "home",
             "pages",
             "nowPlaying",
+            "navigation",
         ).inOrder()
 
         val appBlock = text.substring(text.indexOf("\"app\": {"), text.indexOf("\"home\": {"))

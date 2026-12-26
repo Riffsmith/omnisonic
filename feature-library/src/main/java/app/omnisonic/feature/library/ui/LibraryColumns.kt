@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalConfiguration
 import app.omnisonic.feature.library.browse.LibrarySection
+import app.omnisonic.feature.library.detail.DetailKind
 import app.omnisonic.style.LibraryList
 import app.omnisonic.style.OmnisonicTheme
 import app.omnisonic.style.ResolvedLibraryLayout
@@ -20,6 +21,20 @@ internal fun LibrarySection.styleList(): LibraryList = when (this) {
     LibrarySection.PLAYLISTS -> LibraryList.PLAYLISTS
     LibrarySection.SONGS -> LibraryList.SONGS
 }
+
+/**
+ * The row surface a detail screen's track list reads. Each detail surface has
+ * its own group; its spacing drives row padding and its columns are ignored.
+ */
+internal fun DetailKind.trackList(): LibraryList = when (this) {
+    DetailKind.ALBUM -> LibraryList.ALBUM_TRACKS
+    DetailKind.ARTIST -> LibraryList.ARTIST_SONGS
+    DetailKind.GENRE -> LibraryList.GENRE_SONGS
+    DetailKind.PLAYLIST -> LibraryList.PLAYLIST_TRACKS
+}
+
+/** The artist page's album strip reads its own surface, not the Albums grid. */
+internal val artistAlbumStripList: LibraryList = LibraryList.ARTIST_ALBUMS
 
 /** Whether this section's body is a cover grid rather than a row list. */
 internal fun LibrarySection.rendersGrid(): Boolean = this != LibrarySection.SONGS
@@ -41,5 +56,9 @@ internal fun isLandscape(): Boolean =
     LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
 @Composable
+internal fun libraryGeometry(list: LibraryList): ResolvedListGeometry =
+    OmnisonicTheme.tokens.library.geometryFor(list, isLandscape())
+
+@Composable
 internal fun libraryGeometry(section: LibrarySection): ResolvedListGeometry =
-    OmnisonicTheme.tokens.library.geometryForSection(section, isLandscape())
+    libraryGeometry(section.styleList())

@@ -18,8 +18,9 @@ import kotlinx.coroutines.withContext
  * Public Downloads export over `MediaStore.Downloads` (Phase 7 task 6a). Every
  * document is inserted pending in `Download/Omnisonic/`, written with truncation
  * (never an append), read back for a checksum match, then cleared before the
- * queue row settles. `is_music = 0` keeps the artifact out of the audio
- * collection so a later local-library index cannot treat it as music.
+ * queue row settles. The insert carries only columns of the Downloads
+ * collection; `is_music` belongs to the audio collection and is rejected by
+ * MediaProvider's strict column check on a real device.
  *
  * minSdk 29 means the scoped-storage job for an app-owned document needs no
  * storage permission at all; there is deliberately no legacy pre-29 branch and
@@ -212,13 +213,12 @@ class MediaStoreExportDocumentStore(
         private const val COPY_BUFFER_SIZE = 64 * 1024
         private const val TAG = "ExportDocument"
 
-        /** Pending insert values; `is_music = 0` keeps the artifact out of the local audio index. */
+        /** Pending insert values; every key must exist in the Downloads collection's public columns. */
         fun pendingValues(request: ExportDocumentRequest): ContentValues = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, request.displayName)
             put(MediaStore.MediaColumns.MIME_TYPE, request.mimeType)
             put(MediaStore.MediaColumns.RELATIVE_PATH, request.relativePath)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
-            put(MediaStore.Audio.Media.IS_MUSIC, 0)
         }
 
         fun downloadsCollection(): Uri =

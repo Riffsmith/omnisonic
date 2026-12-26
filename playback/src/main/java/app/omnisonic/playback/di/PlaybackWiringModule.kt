@@ -341,8 +341,6 @@ private class LateBoundOmniPlayer : OmniPlayer {
     override fun setDuckLinear(multiplier: Float) = target.setDuckLinear(multiplier)
     override fun setMono(enabled: Boolean) = target.setMono(enabled)
     override fun setPeq(config: PeqConfig?) = target.setPeq(config)
-    override fun fadePause() = target.fadePause()
-    override fun fadeResume() = target.fadeResume()
     override fun applyEngineConfig(config: EngineConfig) = target.applyEngineConfig(config)
     override fun setStreamResolver(resolver: StreamResolver) = target.setStreamResolver(resolver)
     override fun setListener(listener: OmniPlayerListener?) = target.setListener(listener)

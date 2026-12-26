@@ -20,6 +20,9 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
+import app.omnisonic.core.model.style.StyleCompactPlayer
+import app.omnisonic.core.model.style.StyleNowPlaying
+import app.omnisonic.core.model.style.StyleThumbnail
 import app.omnisonic.feature.library.miniplayer.MiniPlayerUiState
 import app.omnisonic.feature.library.nowplaying.NowPlayingEntry
 import app.omnisonic.feature.library.player.PlayerSheetStops
@@ -28,9 +31,11 @@ import app.omnisonic.feature.settings.shell.MainTab
 import app.omnisonic.feature.settings.shell.ShellSettingsViewModel
 import app.omnisonic.playback.api.queue.QueueState
 import app.omnisonic.style.ButtonTwinAudit
+import app.omnisonic.style.DefaultStyleTokens
 import app.omnisonic.style.GestureTwin
 import app.omnisonic.style.OmnisonicTheme
 import app.omnisonic.style.rememberSwipeZoneRegistry
+import app.omnisonic.style.resolveNowPlayingLayout
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -197,6 +202,42 @@ class MiniPlayerBarTest {
     }
 
     @Test
+    fun thumbnailTapAndPauseOverlayTogglePlaybackWithoutExpanding() {
+        var toggles = 0
+        var expands = 0
+        val compact = StyleCompactPlayer(
+            thumbnail = StyleThumbnail(
+                clickTogglesPlayPause = true,
+                showPauseButton = true,
+            ),
+        )
+        val tokens = DefaultStyleTokens.copy(
+            nowPlaying = resolveNowPlayingLayout(StyleNowPlaying(compact = compact)),
+        )
+        composeRule.setContent {
+            OmnisonicTheme(tokens = tokens) {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    MiniPlayerBar(
+                        state = playingState(),
+                        swipeZoneRegistry = rememberSwipeZoneRegistry(),
+                        onTogglePlayPause = { toggles += 1 },
+                        onPrevious = {},
+                        onNext = {},
+                        onExpand = { expands += 1 },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("Play or pause from thumbnail").performClick()
+        composeRule.onNodeWithContentDescription("Pause").performClick()
+
+        assertThat(toggles).isEqualTo(2)
+        assertThat(expands).isEqualTo(0)
+    }
+
+    @Test
     fun rendersNothingWhenNothingIsPlaying() {
         setBar(state = MiniPlayerUiState())
 
@@ -232,8 +273,6 @@ class MiniPlayerShellTest {
         startRoute = startRoute,
         onboardingComplete = true,
         hasProvider = true,
-        portraitNavOverride = null,
-        landscapeNavOverride = null,
     )
 
     private fun setShell(

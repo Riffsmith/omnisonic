@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
+import app.omnisonic.core.data.providers.LibrarySyncLauncher
 import app.omnisonic.core.data.sync.OutboxSyncControl
 import app.omnisonic.feature.downloads.service.DownloadNotificationActions
 import app.omnisonic.feature.downloads.service.DownloadServiceStarter
@@ -25,6 +26,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var downloadStarter: Provider<DownloadServiceStarter>
+
+    @Inject
+    lateinit var librarySync: Provider<LibrarySyncLauncher>
 
     @Inject
     lateinit var styleTokenSource: ObservableStyleTokenSource
@@ -58,6 +62,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         outboxSync.get().requestDrain()
         downloadStarter.get().start()
+        librarySync.get().syncOnAppOpen()
     }
 
     private fun handleIntent(intent: Intent?) {

@@ -158,6 +158,7 @@ interface SongDao {
         """
         SELECT * FROM songs
         WHERE instr(',' || :excludedProviderIdsCsv || ',', ',' || providerId || ',') = 0
+            AND missingOnServer = 0
         ORDER BY COALESCE(sortTitle, title) COLLATE NOCASE, title COLLATE NOCASE, id
         LIMIT :limit OFFSET :offset
         """,
@@ -171,6 +172,7 @@ interface SongDao {
         """
         SELECT COUNT(*) FROM songs
         WHERE instr(',' || :excludedProviderIdsCsv || ',', ',' || providerId || ',') = 0
+            AND missingOnServer = 0
         """,
     )
     suspend fun countSongsRaw(excludedProviderIdsCsv: String): Int
@@ -190,6 +192,7 @@ interface SongDao {
         SELECT * FROM songs
         WHERE albumId = :albumId
             AND instr(',' || :excludedProviderIdsCsv || ',', ',' || providerId || ',') = 0
+            AND missingOnServer = 0
         ORDER BY (discNo IS NULL), discNo, (trackNo IS NULL), trackNo,
             COALESCE(sortTitle, title) COLLATE NOCASE, id
         LIMIT :limit OFFSET :offset
@@ -210,6 +213,7 @@ interface SongDao {
         SELECT DISTINCT songs.* FROM songs
         JOIN song_artists ON song_artists.songId = songs.id AND song_artists.artistId = :artistId
         WHERE instr(',' || :excludedProviderIdsCsv || ',', ',' || songs.providerId || ',') = 0
+            AND songs.missingOnServer = 0
         ORDER BY songs.playCount DESC, (songs.lastPlayed IS NULL) ASC, songs.lastPlayed DESC,
             COALESCE(songs.sortTitle, songs.title) COLLATE NOCASE, songs.id
         LIMIT :limit OFFSET :offset
@@ -230,6 +234,7 @@ interface SongDao {
         """
         SELECT * FROM songs
         WHERE instr(',' || :excludedProviderIdsCsv || ',', ',' || providerId || ',') = 0
+            AND missingOnServer = 0
             AND genresJson LIKE :genreJsonPattern ESCAPE '\'
         ORDER BY COALESCE(sortTitle, title) COLLATE NOCASE, title COLLATE NOCASE, id
         LIMIT :limit OFFSET :offset
@@ -462,6 +467,14 @@ interface SongDao {
         """,
     )
     suspend fun selectUnseenDeletableIds(providerId: Long, runId: Long): List<Long>
+
+    @Query("UPDATE songs SET missingOnServer = 1 WHERE id IN (:ids)")
+    suspend fun markMissingOnServerChunk(ids: List<Long>)
+
+    @Transaction
+    suspend fun markMissingOnServer(ids: List<Long>) {
+        ids.forEachSqlChunk { markMissingOnServerChunk(it) }
+    }
 
     @Query("DELETE FROM songs WHERE id IN (:ids)")
     suspend fun deleteByIdsChunk(ids: List<Long>)

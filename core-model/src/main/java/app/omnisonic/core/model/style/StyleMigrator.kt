@@ -11,19 +11,30 @@ import java.io.IOException
  *
  * The version is read and the steps run on the JSON tree before
  * [StyleDecoder], which is what lets the D-68 gate stay unchanged: the decoder
- * still reads exactly version 1, and a migrated document reaches it only after
+ * still reads exactly the current schema version, and a migrated document reaches
+ * it only after
  * the chain has brought the version up to the target. [targetVersion] is the
  * version this build reads; a test raises it to exercise a step before a real
- * v2 exists.
+ * next version exists.
  */
 class StyleMigrator(
-    private val migrations: List<StyleMigration> = emptyList(),
+    private val migrations: List<StyleMigration> = StyleMigrations.ALL,
     private val targetVersion: Int = StyleDocument.CURRENT_SCHEMA_VERSION,
 ) {
 
     private val treeAdapter: JsonAdapter<Any> = Moshi.Builder().build().adapter(Any::class.java)
 
-    fun migrate(text: String): StyleMigrationResult {
+    fun migrate(text: String): StyleMigrationResult = migrateInternal(text, validateOutput = true)
+
+    /**
+     * Runs the same chain without the standalone decode check. A partial
+     * profile is merged over its derivation base before decoding, so it is
+     * allowed to omit required fields until [StyleMerger] fills them in.
+     */
+    fun migrateForMerging(text: String): StyleMigrationResult =
+        migrateInternal(text, validateOutput = false)
+
+    private fun migrateInternal(text: String, validateOutput: Boolean): StyleMigrationResult {
         val issues = StyleIssues()
         val root = readRoot(text, issues) ?: return StyleMigrationResult.Failed(issues.errors)
         val version = readVersion(root, issues) ?: return StyleMigrationResult.Failed(issues.errors)
@@ -76,7 +87,7 @@ class StyleMigrator(
         }
 
         val migrated = treeAdapter.toJson(tree)
-        if (targetVersion != StyleDocument.CURRENT_SCHEMA_VERSION) {
+        if (!validateOutput || targetVersion != StyleDocument.CURRENT_SCHEMA_VERSION) {
             return StyleMigrationResult.Migrated(migrated)
         }
         return when (val decoded = StyleDecoder.decode(migrated)) {

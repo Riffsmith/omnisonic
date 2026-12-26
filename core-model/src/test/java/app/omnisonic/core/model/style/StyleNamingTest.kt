@@ -15,9 +15,18 @@ class StyleNamingTest {
         "HomeSectionEntry",
         "StylePages",
         "StyleListLayout",
+        "StyleHeaderThumbnails",
+        "StyleCollapsedDefaults",
+        "StyleLibraryChrome",
+        "StyleRowMetadata",
         "OrientationPair",
         "StyleNowPlaying",
+        "StyleColorChoice",
+        "StyleInsets",
         "StyleCompactPlayer",
+        "StyleCompactGeometry",
+        "StyleThumbnail",
+        "StyleSeek",
         "StyleExpandedPlayer",
         "StyleTextBlocks",
         "StyleTextBlock",
@@ -33,6 +42,11 @@ class StyleNamingTest {
         "StyleGrainBackdropLayer",
         "StyleVignetteBackdropLayer",
         "StyleGradientMeshBackdropLayer",
+        "StyleNavigation",
+        "StyleTabEntry",
+        "StyleFloatingBar",
+        "StyleSystemBarProtection",
+        "StyleSettingsShortcut",
     )
 
     private val documentedTokens: Map<Class<out Enum<*>>, List<String>> = mapOf(
@@ -61,6 +75,12 @@ class StyleNamingTest {
         ControlButtonSize::class.java to listOf("SMALL", "MEDIUM", "LARGE"),
         TextAlignment::class.java to listOf("START", "CENTER", "END"),
         ProgressAppearance::class.java to listOf("SLIDER", "HAIRLINE"),
+        CompactPlayerSize::class.java to listOf("SMALL", "DEFAULT", "LARGE"),
+        ThumbnailShape::class.java to listOf("SQUARE", "ROUNDED", "CIRCLE"),
+        ThumbnailRotation::class.java to listOf("NONE", "SLOW", "FAST"),
+        StyleColorRole::class.java to listOf(
+            "ON_SURFACE", "ON_SURFACE_VARIANT", "PRIMARY", "SECONDARY", "TERTIARY", "ERROR", "CUSTOM",
+        ),
         BackdropLayerKind::class.java to listOf(
             "SOLID", "GRADIENT", "ALBUM_ART", "BLUR", "GRAIN", "VIGNETTE", "GRADIENT_MESH",
         ),
@@ -74,6 +94,12 @@ class StyleNamingTest {
             "TOP", "BOTTOM", "TOP_AND_BOTTOM", "START", "END", "START_AND_END",
         ),
         BackdropBlurExtent::class.java to listOf("NOW_PLAYING", "NAV_BAR", "FULL_SCREEN"),
+        NavTab::class.java to listOf("HOME", "LIBRARY", "SEARCH", "SETTINGS"),
+        NavigationType::class.java to listOf("BOTTOM_BAR", "NAVIGATION_RAIL"),
+        HeaderThumbnailStyle::class.java to listOf("SQUARE", "ROUNDED", "CIRCLE", "HIDDEN"),
+        RowInfoField::class.java to listOf(
+            "CODEC", "BITRATE", "SAMPLE_RATE", "FILE_FORMAT", "YEAR", "GENRE", "PLAY_COUNT", "LAST_PLAYED",
+        ),
     )
 
     @Test

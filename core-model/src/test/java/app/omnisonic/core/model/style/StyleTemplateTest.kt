@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test
 class StyleTemplateTest {
 
     private fun document(nowPlaying: String): String =
-        """{"schemaVersion":1,"id":"style-id","name":"Style name","app":{},"home":{},"pages":{},"nowPlaying":$nowPlaying}"""
+        """{"schemaVersion":4,"id":"style-id","name":"Style name","app":{},"home":{},"pages":{},"nowPlaying":$nowPlaying,"navigation":{}}"""
 
     private fun rejected(json: String): StyleDecodeResult.Rejected =
         when (val result = StyleDecoder.decode(json)) {

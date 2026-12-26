@@ -8,8 +8,16 @@ import app.omnisonic.core.model.style.DarkMode
 import app.omnisonic.core.model.style.HomeSection
 import app.omnisonic.core.model.style.HomeSectionEntry
 import app.omnisonic.core.model.style.OrientationPair
+import app.omnisonic.core.model.style.StyleCollapsedDefaults
+import app.omnisonic.core.model.style.StyleHeaderThumbnails
+import app.omnisonic.core.model.style.StyleLibraryChrome
+import app.omnisonic.core.model.style.StyleListLayout
+import app.omnisonic.core.model.style.StyleRowMetadata
 import app.omnisonic.core.model.style.PlayerAction
 import app.omnisonic.core.model.style.StyleApp
+import app.omnisonic.core.model.style.StyleColorChoice
+import app.omnisonic.core.model.style.StyleColorRole
+import app.omnisonic.core.model.style.StyleCompactGeometry
 import app.omnisonic.core.model.style.StyleControlButton
 import app.omnisonic.core.model.style.StyleDecodeResult
 import app.omnisonic.core.model.style.StyleDecoder
@@ -17,9 +25,12 @@ import app.omnisonic.core.model.style.StyleDocument
 import app.omnisonic.core.model.style.StyleExpandedPlayer
 import app.omnisonic.core.model.style.StyleFontFamilies
 import app.omnisonic.core.model.style.StyleHome
+import app.omnisonic.core.model.style.StyleInsets
 import app.omnisonic.core.model.style.StyleIssue
 import app.omnisonic.core.model.style.StyleNowPlaying
 import app.omnisonic.core.model.style.StylePages
+import app.omnisonic.core.model.style.StyleSeek
+import app.omnisonic.core.model.style.StyleThumbnail
 import app.omnisonic.core.model.style.StyleWriteResult
 import app.omnisonic.core.model.style.StyleWriter
 import app.omnisonic.core.model.style.StyleNormalizer
@@ -73,10 +84,10 @@ class StyleConverterTest {
 
     @ParameterizedTest
     @MethodSource("samples")
-    fun `every sample converts to a valid v1 document`(name: String) {
+    fun `every sample converts to a valid current-schema document`(name: String) {
         val result = converted(StyleConverter.convert(fixture(name)))
 
-        assertThat(result.document.schemaVersion).isEqualTo(1)
+        assertThat(result.document.schemaVersion).isEqualTo(4)
         assertThat(result.document.id).isNotEmpty()
         assertThat(result.document.name).isNotEmpty()
         val written = StyleWriter.write(result.document) as StyleWriteResult.Written
@@ -120,6 +131,43 @@ class StyleConverterTest {
         assertThat(pages.songs.columns).isEqualTo(OrientationPair(portrait = 3, landscape = 5))
         assertThat(pages.playlists.columns).isEqualTo(OrientationPair(portrait = 3, landscape = 5))
         assertThat(pages.playlists.spacingDp).isEqualTo(OrientationPair(portrait = 6f, landscape = 4f))
+        assertThat(pages.albumTracks).isEqualTo(StyleListLayout())
+        assertThat(pages.artistAlbums).isEqualTo(StyleListLayout())
+        assertThat(pages.artistSongs).isEqualTo(StyleListLayout())
+        assertThat(pages.genreSongs).isEqualTo(StyleListLayout())
+        assertThat(pages.playlistTracks).isEqualTo(StyleListLayout())
+        assertThat(pages.headerThumbnails).isEqualTo(StyleHeaderThumbnails())
+        assertThat(pages.collapsed).isEqualTo(StyleCollapsedDefaults())
+        assertThat(pages.chrome).isEqualTo(StyleLibraryChrome())
+        assertThat(pages.metadata).isEqualTo(StyleRowMetadata())
+    }
+
+    @Test
+    fun `v4 library source values are dropped with warnings and leave defaults`() {
+        val input = container(
+            """{"d":{"header.album.thumbnail.style":1,"header.artist.thumbnail.style":0,"collapsed.artist.albums":true,"collapsed.artist.songs":true,"show.item.count":false,"song.additional.info":1}}""",
+        )
+
+        val result = StyleConverter.convert(input)
+        val document = converted(result).document
+
+        assertThat(document.schemaVersion).isEqualTo(4)
+        assertThat(document.pages).isEqualTo(StylePages())
+        assertThat(warningPaths(result)).containsAtLeast(
+            "style.d.header.album.thumbnail.style",
+            "style.d.header.artist.thumbnail.style",
+            "style.d.collapsed.artist.albums",
+            "style.d.collapsed.artist.songs",
+            "style.d.show.item.count",
+            "style.d.song.additional.info",
+        )
+        val written = (StyleWriter.write(document) as StyleWriteResult.Written).text
+        assertThat(written).contains("\"albumTracks\"")
+        assertThat(written).contains("\"headerThumbnails\"")
+        assertThat(written).doesNotContain("header.album.thumbnail.style")
+        assertThat(written).doesNotContain("collapsed.artist.albums")
+        assertThat(written).doesNotContain("show.item.count")
+        assertThat(written).doesNotContain("song.additional.info")
     }
 
     @Test
@@ -165,6 +213,154 @@ class StyleConverterTest {
         assertThat(document.app).isEqualTo(StyleApp())
         assertThat(document.home).isEqualTo(StyleHome())
         assertThat(document.pages).isEqualTo(StylePages())
+    }
+
+    @Test
+    fun `compact chrome values in range map into the v2 fields without warnings`() {
+        val input = nowPlayingContainer(
+            """
+            {
+              "compactConfiguration": {
+                "playerMargins": {"horizontal": 10, "top": 4, "bottom": 12},
+                "playerCornerRadius": 6,
+                "leftHanded": true,
+                "thumbnailRoundedCorners": 25,
+                "thumbnailClickPlayPause": true,
+                "thumbnailPauseButton": true,
+                "progressInvertColors": true,
+                "buttonsColor": "#112233",
+                "progressColor": "#80112233",
+                "backSkipAmount": 15,
+                "forwardSkipAmount": 30
+              }
+            }
+            """.trimIndent(),
+        )
+
+        val result = StyleConverter.convert(input)
+        val compact = converted(result).document.nowPlaying.compact
+
+        assertThat(converted(result).document.schemaVersion).isEqualTo(4)
+        assertThat(warnings(result)).isEmpty()
+        assertThat(compact.geometry.margins).isEqualTo(
+            StyleInsets(top = 4f, start = 10f, end = 10f, bottom = 12f),
+        )
+        assertThat(compact.geometry.cornerRadiusDp).isEqualTo(6f)
+        assertThat(compact.geometry.leftHanded).isTrue()
+        assertThat(compact.thumbnail.cornerPercent).isEqualTo(25f)
+        assertThat(compact.thumbnail.clickTogglesPlayPause).isTrue()
+        assertThat(compact.thumbnail.showPauseButton).isTrue()
+        assertThat(compact.progress.invertColors).isTrue()
+        assertThat(compact.buttonColor)
+            .isEqualTo(StyleColorChoice(StyleColorRole.CUSTOM, "#112233"))
+        assertThat(compact.progress.color)
+            .isEqualTo(StyleColorChoice(StyleColorRole.CUSTOM, "#80112233"))
+        assertThat(compact.seek).isEqualTo(StyleSeek(backSeconds = 15, forwardSeconds = 30))
+        val written = StyleWriter.write(converted(result).document) as StyleWriteResult.Written
+        val decoded = StyleDecoder.decode(written.text) as StyleDecodeResult.Decoded
+        assertThat(decoded.warnings).isEmpty()
+        assertThat(decoded.document).isEqualTo(converted(result).document)
+    }
+
+    @Test
+    fun `out of range or wrong typed compact chrome values warn and keep the defaults`() {
+        val input = nowPlayingContainer(
+            """
+            {
+              "compactConfiguration": {
+                "playerMargins": {"horizontal": 65, "top": -1, "bottom": 70},
+                "playerCornerRadius": 49,
+                "leftHanded": "yes",
+                "thumbnailRoundedCorners": 51,
+                "thumbnailClickPlayPause": 1,
+                "thumbnailPauseButton": 0,
+                "progressInvertColors": "true",
+                "buttonsColor": 1,
+                "progressColor": "red",
+                "backSkipAmount": 4,
+                "forwardSkipAmount": 61
+              }
+            }
+            """.trimIndent(),
+        )
+        val prefix = "style.i.now.playing.page.configuration.compactConfiguration"
+
+        val result = StyleConverter.convert(input)
+        val compact = converted(result).document.nowPlaying.compact
+
+        assertThat(compact.geometry).isEqualTo(StyleCompactGeometry())
+        assertThat(compact.thumbnail).isEqualTo(StyleThumbnail())
+        assertThat(compact.seek).isEqualTo(StyleSeek())
+        assertThat(compact.buttonColor).isNull()
+        assertThat(compact.progress.color).isNull()
+        assertThat(compact.progress.invertColors).isFalse()
+        val warnings = warnings(result)
+        for ((path, detail) in listOf(
+            "$prefix.playerMargins.horizontal" to "out of range",
+            "$prefix.playerMargins.top" to "out of range",
+            "$prefix.playerMargins.bottom" to "out of range",
+            "$prefix.playerCornerRadius" to "out of range",
+            "$prefix.leftHanded" to "expected boolean",
+            "$prefix.thumbnailRoundedCorners" to "out of range",
+            "$prefix.thumbnailClickPlayPause" to "expected boolean",
+            "$prefix.thumbnailPauseButton" to "expected boolean",
+            "$prefix.progressInvertColors" to "expected boolean",
+            "$prefix.buttonsColor" to "portable hex",
+            "$prefix.progressColor" to "portable hex",
+            "$prefix.backSkipAmount" to "out of range",
+            "$prefix.forwardSkipAmount" to "out of range",
+        )) {
+            val warning = warnings.firstOrNull { it.path == path }
+            assertThat(warning).isNotNull()
+            assertThat(warning!!.detail).contains(detail)
+        }
+    }
+
+    @Test
+    fun `ordinals and deferred compact families warn and are dropped`() {
+        val input = nowPlayingContainer(
+            """
+            {
+              "compactConfiguration": {
+                "size": 2,
+                "floating": true,
+                "floatingProtection": true,
+                "floatingShadow": true,
+                "adaptivePrimaryColor": true,
+                "swipeToSkip": true,
+                "progressNoBuffer": true,
+                "thumbnailPreferAnimated": true,
+                "thumbnailStyle": 1,
+                "coverArtRotation": 2,
+                "progressStyle": 1
+              }
+            }
+            """.trimIndent(),
+        )
+        val prefix = "style.i.now.playing.page.configuration.compactConfiguration"
+
+        val result = StyleConverter.convert(input)
+        val compact = converted(result).document.nowPlaying.compact
+
+        assertThat(compact.geometry).isEqualTo(StyleCompactGeometry())
+        assertThat(compact.thumbnail).isEqualTo(StyleThumbnail())
+        assertThat(warningPaths(result)).containsAtLeast(
+            "$prefix.size",
+            "$prefix.floating",
+            "$prefix.floatingProtection",
+            "$prefix.floatingShadow",
+            "$prefix.adaptivePrimaryColor",
+            "$prefix.swipeToSkip",
+            "$prefix.progressNoBuffer",
+            "$prefix.thumbnailPreferAnimated",
+            "$prefix.thumbnailStyle",
+            "$prefix.coverArtRotation",
+            "$prefix.progressStyle",
+        )
+        for (warning in warnings(result)) {
+            assertThat(warning.detail).doesNotContain("compactConfiguration")
+            assertThat(warning.detail).contains("not carried over")
+        }
     }
 
     @Test
@@ -589,22 +785,16 @@ class StyleConverterTest {
                 "style.i.now.playing.page.configuration.compactConfiguration.floating",
                 "style.i.now.playing.page.configuration.compactConfiguration.floatingProtection",
                 "style.i.now.playing.page.configuration.compactConfiguration.floatingShadow",
-                "style.i.now.playing.page.configuration.compactConfiguration.playerMargins",
-                "style.i.now.playing.page.configuration.compactConfiguration.playerCornerRadius",
-                "style.i.now.playing.page.configuration.compactConfiguration.leftHanded",
                 "style.i.now.playing.page.configuration.compactConfiguration.adaptivePrimaryColor",
                 "style.i.now.playing.page.configuration.compactConfiguration.backgroundStyle",
                 "style.i.now.playing.page.configuration.compactConfiguration.backgroundProtection",
                 "style.i.now.playing.page.configuration.compactConfiguration.backgroundTransparency",
                 "style.i.now.playing.page.configuration.compactConfiguration.thumbnailStyle",
                 "style.i.now.playing.page.configuration.compactConfiguration.thumbnailRoundedCorners",
-                "style.i.now.playing.page.configuration.compactConfiguration.thumbnailClickPlayPause",
-                "style.i.now.playing.page.configuration.compactConfiguration.thumbnailPauseButton",
                 "style.i.now.playing.page.configuration.compactConfiguration.thumbnailPreferAnimated",
                 "style.i.now.playing.page.configuration.compactConfiguration.progressStyle",
                 "style.i.now.playing.page.configuration.compactConfiguration.progressColor",
                 "style.i.now.playing.page.configuration.compactConfiguration.progressNoBuffer",
-                "style.i.now.playing.page.configuration.compactConfiguration.progressInvertColors",
                 "style.i.now.playing.page.configuration.compactConfiguration.swipeToSkip",
                 "style.i.now.playing.page.configuration.compactConfiguration.coverArtRotation",
                 "style.i.now.playing.page.configuration.compactConfiguration.title.text",
@@ -673,8 +863,6 @@ class StyleConverterTest {
                 "style.i.now.playing.page.configuration.compactConfiguration.subtitle.icon3Size",
                 "style.i.now.playing.page.configuration.compactConfiguration.buttonsColor",
                 "style.i.now.playing.page.configuration.compactConfiguration.buttons[0]",
-                "style.i.now.playing.page.configuration.compactConfiguration.backSkipAmount",
-                "style.i.now.playing.page.configuration.compactConfiguration.forwardSkipAmount",
                 "style.i.now.playing.page.configuration.portraitConfiguration.ignoreStatusBar",
                 "style.i.now.playing.page.configuration.portraitConfiguration.invertTopAndBottomBars",
                 "style.i.now.playing.page.configuration.portraitConfiguration.adaptivePrimaryColor",
@@ -1324,22 +1512,16 @@ class StyleConverterTest {
                 "style.i.now.playing.page.configuration.compactConfiguration.floating",
                 "style.i.now.playing.page.configuration.compactConfiguration.floatingProtection",
                 "style.i.now.playing.page.configuration.compactConfiguration.floatingShadow",
-                "style.i.now.playing.page.configuration.compactConfiguration.playerMargins",
-                "style.i.now.playing.page.configuration.compactConfiguration.playerCornerRadius",
-                "style.i.now.playing.page.configuration.compactConfiguration.leftHanded",
                 "style.i.now.playing.page.configuration.compactConfiguration.adaptivePrimaryColor",
                 "style.i.now.playing.page.configuration.compactConfiguration.backgroundStyle",
                 "style.i.now.playing.page.configuration.compactConfiguration.backgroundProtection",
                 "style.i.now.playing.page.configuration.compactConfiguration.backgroundTransparency",
                 "style.i.now.playing.page.configuration.compactConfiguration.thumbnailStyle",
                 "style.i.now.playing.page.configuration.compactConfiguration.thumbnailRoundedCorners",
-                "style.i.now.playing.page.configuration.compactConfiguration.thumbnailClickPlayPause",
-                "style.i.now.playing.page.configuration.compactConfiguration.thumbnailPauseButton",
                 "style.i.now.playing.page.configuration.compactConfiguration.thumbnailPreferAnimated",
                 "style.i.now.playing.page.configuration.compactConfiguration.progressStyle",
                 "style.i.now.playing.page.configuration.compactConfiguration.progressColor",
                 "style.i.now.playing.page.configuration.compactConfiguration.progressNoBuffer",
-                "style.i.now.playing.page.configuration.compactConfiguration.progressInvertColors",
                 "style.i.now.playing.page.configuration.compactConfiguration.swipeToSkip",
                 "style.i.now.playing.page.configuration.compactConfiguration.coverArtRotation",
                 "style.i.now.playing.page.configuration.compactConfiguration.title.text",
@@ -1408,8 +1590,6 @@ class StyleConverterTest {
                 "style.i.now.playing.page.configuration.compactConfiguration.subtitle.icon3Size",
                 "style.i.now.playing.page.configuration.compactConfiguration.buttonsColor",
                 "style.i.now.playing.page.configuration.compactConfiguration.buttons[0]",
-                "style.i.now.playing.page.configuration.compactConfiguration.backSkipAmount",
-                "style.i.now.playing.page.configuration.compactConfiguration.forwardSkipAmount",
                 "style.i.now.playing.page.configuration.portraitConfiguration.ignoreStatusBar",
                 "style.i.now.playing.page.configuration.portraitConfiguration.invertTopAndBottomBars",
                 "style.i.now.playing.page.configuration.portraitConfiguration.adaptivePrimaryColor",
@@ -2040,17 +2220,11 @@ class StyleConverterTest {
                 "style.i.now.playing.page.configuration.compactConfiguration.floating",
                 "style.i.now.playing.page.configuration.compactConfiguration.floatingProtection",
                 "style.i.now.playing.page.configuration.compactConfiguration.floatingShadow",
-                "style.i.now.playing.page.configuration.compactConfiguration.playerMargins",
-                "style.i.now.playing.page.configuration.compactConfiguration.playerCornerRadius",
-                "style.i.now.playing.page.configuration.compactConfiguration.leftHanded",
                 "style.i.now.playing.page.configuration.compactConfiguration.adaptivePrimaryColor",
                 "style.i.now.playing.page.configuration.compactConfiguration.backgroundStyle",
                 "style.i.now.playing.page.configuration.compactConfiguration.backgroundProtection",
                 "style.i.now.playing.page.configuration.compactConfiguration.backgroundTransparency",
                 "style.i.now.playing.page.configuration.compactConfiguration.thumbnailStyle",
-                "style.i.now.playing.page.configuration.compactConfiguration.thumbnailRoundedCorners",
-                "style.i.now.playing.page.configuration.compactConfiguration.thumbnailClickPlayPause",
-                "style.i.now.playing.page.configuration.compactConfiguration.thumbnailPauseButton",
                 "style.i.now.playing.page.configuration.compactConfiguration.progressStyle",
                 "style.i.now.playing.page.configuration.compactConfiguration.progressColor",
                 "style.i.now.playing.page.configuration.compactConfiguration.progressNoBuffer",

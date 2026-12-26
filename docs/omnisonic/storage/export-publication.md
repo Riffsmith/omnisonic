@@ -4,7 +4,7 @@ Purpose: pin the Phase 7 task-6 contract — export-only download rows that publ
 
 How derived: the task plan `.agents/plans/phase-7-tasks.md` §TODO 6/6a/6b, the confirmed export-ownership recommendation (export-only plus an explicit conversion/new-export command; keep-plus-copy only as "never damage an existing offline file"), the task-3 staging/range contract (`storage/download-transfer.md`), the task-5a completion contract (`storage/download-completion.md`), own design decision D-46, and the shipped `:core-data`/`:feature-downloads` code plus its JVM tests. No studied-app code or naming is involved.
 
-Confidence: value sanitization, MIME/extension fallbacks, pending set/clear, truncating verified copy with cleanup, settlement ordering, crash windows at insert/copy/publish, retry without duplicate documents, channel/destination conflict signalling, and the ownership boundaries are [VERIFIED] by JVM/Robolectric + fake-store tests. Real MediaStore behavior — actual Downloads-app visibility, on-device filename collision suffixing, `is_music` honoring for a pending insert, resolver/volume failure timing — is [UNKNOWN] until a device trace exists; Robolectric shadows are not evidence.
+Confidence: value sanitization, MIME/extension fallbacks, pending set/clear, truncating verified copy with cleanup, settlement ordering, crash windows at insert/copy/publish, retry without duplicate documents, channel/destination conflict signalling, and the ownership boundaries are [VERIFIED] by JVM/Robolectric + fake-store tests. Real MediaStore behavior — actual Downloads-app visibility, on-device filename collision suffixing, resolver/volume failure timing — is [UNKNOWN] until a device trace exists; Robolectric shadows are not evidence. The insert carries no `is_music` key: that column belongs to the audio collection, and MediaProvider's strict column check rejects it on a device (`Invalid column is_music`). The `Downloads` collection never indexes an artifact as music.
 
 Date: 2026-11-20
 
@@ -28,7 +28,7 @@ The public document then belongs to the user. Internal deletion, provider deleti
 | Extension | explicit row format first, then the source extension, then `bin` (`OfflinePathRules`); an unsafe value falls back to `bin` [VERIFIED] |
 | `MIME_TYPE` | fixed map from the extension (`flac→audio/flac`, `mp3→audio/mpeg`, `m4a→audio/mp4`, `ogg/oga→audio/ogg`, `opus`, `aac`, `wav→audio/x-wav`, `webm`, `mka`, `ape`, `wv`, …), else `application/octet-stream` [VERIFIED] |
 | `IS_PENDING` | `1` on insert, cleared only after the verified copy [VERIFIED] |
-| `is_music` | `0`, so a later local-library index (`Audio.Media` with `IS_MUSIC != 0`) does not see the artifact [VERIFIED code / UNKNOWN device honoring] |
+| No `is_music` | not included; it is not a `Downloads` column and MediaProvider rejects the insert with `Invalid column is_music`, which made every export fail with "insert unavailable" |
 | No URL metadata | no provider path, signed URL, query string or credential is ever copied into a public value; the display name comes only from the row title [VERIFIED] |
 
 ## Publication protocol

@@ -45,11 +45,6 @@ interface OmniPlayer {
     fun setMono(enabled: Boolean)
     fun setPeq(config: PeqConfig?)
 
-    /** Short sink fade out (fails over to an immediate pause when fading is unavailable). */
-    fun fadePause()
-    /** Short sink fade in before playback resumes. */
-    fun fadeResume()
-
     /** Applies settings that only matter at engine construction; triggers an engine swap. */
     fun applyEngineConfig(config: EngineConfig)
 

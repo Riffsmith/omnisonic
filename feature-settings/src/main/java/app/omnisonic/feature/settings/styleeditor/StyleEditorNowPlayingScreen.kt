@@ -7,12 +7,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -23,15 +23,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import app.omnisonic.core.model.style.NowPlayingBlockKind
+import app.omnisonic.core.model.style.PlayerAction
 import app.omnisonic.core.model.style.StyleTemplatePlaceholder
 import app.omnisonic.feature.settings.R
 import app.omnisonic.style.OmnisonicTheme
@@ -63,6 +67,8 @@ fun StyleEditorNowPlayingCard(
     onResetBlock: (NowPlayingBlockKind) -> Unit,
     onResetButton: (Int) -> Unit,
     onInsertPlaceholder: (StyleEditorTextSlot, Int, StyleTemplatePlaceholder) -> Unit,
+    onSetShowRemainingTime: (Boolean) -> Unit = {},
+    onResetShowRemainingTime: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val tokens = OmnisonicTheme.tokens
@@ -83,11 +89,20 @@ fun StyleEditorNowPlayingCard(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            NowPlayingSurfaceSelector(
+            NowPlayingSurfaceTabs(
                 state = state,
                 enabled = enabled,
                 onSelectSurface = onSelectSurface,
             )
+            if (state.surface != StyleEditorPlayerSurface.COMPACT) {
+                NowPlayingRemainingTimeRow(
+                    checked = state.showRemainingTime,
+                    canReset = state.canResetShowRemainingTime,
+                    enabled = enabled,
+                    onCheckedChange = onSetShowRemainingTime,
+                    onReset = onResetShowRemainingTime,
+                )
+            }
             NowPlayingBlockList(
                 title = stringResource(R.string.style_editor_now_playing_blocks_title),
                 rows = state.blocks,
@@ -116,6 +131,8 @@ fun StyleEditorNowPlayingCard(
             if (state.buttons.isNotEmpty()) {
                 NowPlayingButtonList(
                     rows = state.buttons,
+                    seekBackSeconds = state.seekBackSeconds,
+                    seekForwardSeconds = state.seekForwardSeconds,
                     enabled = enabled,
                     onResetButton = onResetButton,
                 )
@@ -141,58 +158,87 @@ fun StyleEditorNowPlayingCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NowPlayingSurfaceSelector(
+private fun NowPlayingSurfaceTabs(
     state: StyleEditorNowPlayingState,
     enabled: Boolean,
     onSelectSurface: (StyleEditorPlayerSurface) -> Unit,
 ) {
-    val tokens = OmnisonicTheme.tokens
-    val spacing = tokens.spacing
-    Column(verticalArrangement = Arrangement.spacedBy(spacing.xxs)) {
-        Text(
-            text = stringResource(R.string.style_editor_now_playing_surface_label),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(spacing.xs),
-            verticalArrangement = Arrangement.spacedBy(spacing.xxs),
-        ) {
-            state.surfaces.forEach { surface ->
-                val label = stringResource(surface.labelRes)
-                val description = stringResource(
-                    R.string.style_editor_now_playing_surface_a11y,
-                    label,
-                )
-                Row(
-                    modifier = Modifier
-                        .semantics(mergeDescendants = true) { contentDescription = description }
-                        .selectable(
-                            selected = state.surface == surface,
-                            enabled = enabled,
-                            role = Role.RadioButton,
-                            onClick = { onSelectSurface(surface) },
-                        )
-                        .padding(vertical = spacing.xxs, horizontal = spacing.xs),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(
-                        selected = state.surface == surface,
-                        onClick = null,
-                        enabled = enabled,
-                    )
+    val selectedIndex = state.surfaces.indexOf(state.surface).coerceAtLeast(0)
+    ScrollableTabRow(
+        selectedTabIndex = selectedIndex,
+        edgePadding = 0.dp,
+        containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        state.surfaces.forEach { surface ->
+            val label = stringResource(surface.labelRes)
+            Tab(
+                selected = state.surface == surface,
+                onClick = { onSelectSurface(surface) },
+                enabled = enabled,
+                text = {
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(start = spacing.xxs),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                }
-            }
+                },
+            )
         }
     }
+}
+
+@Composable
+private fun NowPlayingRemainingTimeRow(
+    checked: Boolean,
+    canReset: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    onReset: () -> Unit,
+) {
+    val spacing = OmnisonicTheme.tokens.spacing
+    val label = stringResource(R.string.style_editor_now_playing_remaining_time)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        if (canReset) {
+            val description = stringResource(
+                R.string.style_editor_now_playing_reset_remaining_time_a11y,
+            )
+            TextButton(
+                onClick = onReset,
+                enabled = enabled,
+                modifier = Modifier.semantics {
+                    role = Role.Button
+                    contentDescription = description
+                },
+            ) {
+                Text(stringResource(R.string.style_editor_now_playing_reset))
+            }
+        }
+        androidx.compose.material3.Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            modifier = Modifier.semantics { contentDescription = label },
+        )
+    }
+    Text(
+        text = stringResource(R.string.style_editor_now_playing_remaining_time_note),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = spacing.xxs),
+    )
 }
 
 @Composable
@@ -365,6 +411,8 @@ private fun NowPlayingInsertSection(
 @Composable
 private fun NowPlayingButtonList(
     rows: List<StyleEditorButtonRow>,
+    seekBackSeconds: Int,
+    seekForwardSeconds: Int,
     enabled: Boolean,
     onResetButton: (Int) -> Unit,
 ) {
@@ -378,7 +426,19 @@ private fun NowPlayingButtonList(
             color = MaterialTheme.colorScheme.onSurface,
         )
         rows.forEach { button ->
-            val action = stringResource(button.action.labelRes)
+            val action = when (button.action) {
+                PlayerAction.SEEK_BACK_10 -> stringResource(
+                    R.string.style_editor_action_seek_back_seconds,
+                    seekBackSeconds,
+                )
+
+                PlayerAction.SEEK_FORWARD_10 -> stringResource(
+                    R.string.style_editor_action_seek_forward_seconds,
+                    seekForwardSeconds,
+                )
+
+                else -> stringResource(button.action.labelRes)
+            }
             val resetDescription = stringResource(
                 R.string.style_editor_now_playing_reset_button_a11y,
                 action,

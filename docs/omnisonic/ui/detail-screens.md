@@ -86,8 +86,10 @@ Status: Phase 5 task 5, shipped 2026-11-10. Spec: `reference/docs/UI_SPEC.md` §
   screen to `Missing`.
 - **Playback actions** (through `playback-api` only): `playAll` queues the
   loaded rows from index 0, `playFrom(rowIndex)` queues from the tapped row,
-  `shuffleAll` queues then `setShuffleEnabled(true)` (the queue machine
-  anchors the started track). Rows map to `PlaybackQueueEntry` with
+  `shuffleAll` queues shuffled and starts at the head of a fresh unanchored
+  shuffle order (`PlaybackController.playShuffled`), so the first track is not
+  always the first list row; toggling shuffle mid-playback still anchors the
+  current track. Rows map to `PlaybackQueueEntry` with
   `songRowId`/`title`/`artistName`/`coverImageId`/`durationMs` snapshotted;
   songs without a provider external id are left out and the play-from index
   re-anchors to the nearest playable row. **The queue holds the rows loaded
@@ -123,8 +125,8 @@ Status: Phase 5 task 5, shipped 2026-11-10. Spec: `reference/docs/UI_SPEC.md` §
   windows, header lookups.
 - `:feature-library` `DetailViewModelTest` (15 plain-JVM tests over
   `DetailSource` + `PlaybackController` fakes): load/idempotence, missing,
-  error + retry, play mapping + start index, unplayable-row skip, shuffle
-  call order, load-more, playlist entry order, artist two-pager, header
+  error + retry, play mapping + start index, unplayable-row skip, shuffled
+  start call, load-more, playlist entry order, artist two-pager, header
   live refresh, deletion → Missing, invalidation window reload.
 - `:app` shell tests keep passing with a `detailViewModelProvider` seam
   (test doubles in `app/src/test/.../shell/DetailTestDoubles.kt`); the

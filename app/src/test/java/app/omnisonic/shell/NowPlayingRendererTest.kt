@@ -174,9 +174,10 @@ class NowPlayingRendererTest {
     fun aRejectedEditCannotReplaceTheVisibleLayout() {
         val hiddenControls = """
             {
-              "schemaVersion": 1,
+              "schemaVersion": 3,
               "id": "test-hide-controls",
               "name": "Test",
+              "app": {}, "home": {}, "pages": {}, "navigation": {},
               "nowPlaying": {
                 "expanded": {
                   "portrait": {

@@ -16,7 +16,16 @@ object StyleDecoder {
 
     private val treeAdapter: JsonAdapter<Any> = Moshi.Builder().build().adapter(Any::class.java)
 
-    private val documentKeys = setOf("schemaVersion", "id", "name", "app", "home", "pages", "nowPlaying")
+    private val documentKeys = setOf(
+        "schemaVersion",
+        "id",
+        "name",
+        "app",
+        "home",
+        "pages",
+        "nowPlaying",
+        "navigation",
+    )
 
     fun decode(text: String): StyleDecodeResult {
         val issues = StyleIssues()
@@ -25,6 +34,7 @@ object StyleDecoder {
 
         val document = decodeDocument(root, issues)
         issues.validateNowPlayingSemantics(document.nowPlaying)
+        issues.validateNavigationSemantics(document.navigation)
         return if (issues.hasErrors) {
             StyleDecodeResult.Rejected(issues.errors)
         } else {
@@ -82,6 +92,8 @@ object StyleDecoder {
         val pages = requiredSection(root, "pages", issues)?.let { decodeStylePages("pages", it, issues) }
         val nowPlaying = requiredSection(root, "nowPlaying", issues)
             ?.let { decodeStyleNowPlaying("nowPlaying", it, issues) }
+        val navigation = requiredSection(root, "navigation", issues)
+            ?.let { decodeStyleNavigation("navigation", it, issues) }
 
         return StyleDocument(
             id = id,
@@ -90,6 +102,7 @@ object StyleDecoder {
             home = home ?: StyleHome(),
             pages = pages ?: StylePages(),
             nowPlaying = nowPlaying ?: StyleNowPlaying(),
+            navigation = navigation ?: StyleNavigation(),
         )
     }
 

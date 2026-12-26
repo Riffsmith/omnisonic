@@ -55,6 +55,15 @@ internal class FakePlaybackController : PlaybackController {
         plays += entries to startEntriesIndex
     }
 
+    override suspend fun playShuffled(
+        entries: List<PlaybackQueueEntry>,
+        sourceType: String?,
+        sourceData: String?,
+    ) {
+        plays += entries to 0
+        shuffleCalls += true
+    }
+
     override fun playOrPause() {
         playOrPauseCalls += Unit
     }

@@ -21,7 +21,6 @@ interface PlaybackSettings {
     val cacheSizeBytes: Flow<Long>
     val transientLossAction: Flow<TransientLossAction>
     val notificationActions: Flow<List<NotificationAction>>
-    val shortFadeMs: Flow<Long>
 }
 
 object DefaultNotificationActions {

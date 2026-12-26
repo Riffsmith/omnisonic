@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.omnisonic.core.model.style.CompactPlayerSize
 import app.omnisonic.core.model.style.ControlButtonSize
 import app.omnisonic.core.model.style.ControlButtonStyle
 import app.omnisonic.core.model.style.NowPlayingBlock
@@ -11,6 +12,7 @@ import app.omnisonic.core.model.style.NowPlayingBlockKind
 import app.omnisonic.core.model.style.OrientationPair
 import app.omnisonic.core.model.style.PlayerAction
 import app.omnisonic.core.model.style.ProgressAppearance
+import app.omnisonic.core.model.style.StyleColorChoice
 import app.omnisonic.core.model.style.StyleCompactPlayer
 import app.omnisonic.core.model.style.StyleControlButton
 import app.omnisonic.core.model.style.StyleExpandedPlayer
@@ -18,6 +20,8 @@ import app.omnisonic.core.model.style.StyleNowPlaying
 import app.omnisonic.core.model.style.StyleProgress
 import app.omnisonic.core.model.style.StyleTextBlocks
 import app.omnisonic.core.model.style.StyleTopBar
+import app.omnisonic.core.model.style.ThumbnailRotation
+import app.omnisonic.core.model.style.ThumbnailShape
 
 /**
  * The typed resolved now-playing layout (TODO 8a, F-21), published as
@@ -56,6 +60,65 @@ data class ResolvedNowPlayingPlayer(
     val text: StyleTextBlocks,
     val progress: ResolvedProgress,
     val artHost: ResolvedArtHost?,
+    val compactChrome: ResolvedCompactChrome? = null,
+)
+
+@Immutable
+data class ResolvedInsets(val top: Dp, val start: Dp, val end: Dp, val bottom: Dp)
+
+@Immutable
+data class ResolvedCompactGeometry(
+    val size: CompactPlayerSize,
+    val barHeight: Dp,
+    val margins: ResolvedInsets,
+    val cornerRadius: Dp,
+    val leftHanded: Boolean,
+)
+
+@Immutable
+data class ResolvedThumbnail(
+    val shape: ThumbnailShape,
+    /** `null` keeps the cover corner token; 0 dp for SQUARE, size * percent / 100 otherwise. */
+    val cornerRadius: Dp?,
+    val clickTogglesPlayPause: Boolean,
+    val showPauseButton: Boolean,
+    val degreesPerSecond: Float,
+)
+
+@Immutable
+data class ResolvedSeek(val backMs: Long, val forwardMs: Long)
+
+@Immutable
+data class ResolvedCompactChrome(
+    val geometry: ResolvedCompactGeometry,
+    val thumbnail: ResolvedThumbnail,
+    val seek: ResolvedSeek,
+    val buttonColor: Color?,
+    val capabilities: CompactPlayerCapabilities = CompactPlayerCapabilities(),
+)
+
+/**
+ * Renderer capability result for the compact player chrome (UI spec 06).
+ * Defaults describe this Android build honestly:
+ * - no floating mini-player surface exists;
+ * - thumbnail rotation is painted by the Compose renderer;
+ * - animated artwork decoding, artwork colour extraction, swipe-to-skip and
+ *   buffered-progress painting are not available.
+ *
+ * The editor shows unsupported controls disabled with an explanation and the
+ * schema keeps the unsupported fields out, so a capability can never persist
+ * configuration this renderer cannot paint.
+ */
+@Immutable
+data class CompactPlayerCapabilities(
+    val floatingSurface: Boolean = false,
+    val floatingProtection: Boolean = false,
+    val floatingShadow: Boolean = false,
+    val thumbnailRotation: Boolean = true,
+    val animatedArtwork: Boolean = false,
+    val adaptivePrimaryColor: Boolean = false,
+    val swipeToSkip: Boolean = false,
+    val progressBuffer: Boolean = false,
 )
 
 /** A visible QUEUE or LYRICS block resolved to its action on the shared secondary row. */
@@ -123,15 +186,46 @@ data class ResolvedArtHost(
     val lyricsAvailable: Boolean,
 )
 
+const val SLOW_THUMBNAIL_ROTATION_DEGREES_PER_SECOND: Float = 12f
+const val FAST_THUMBNAIL_ROTATION_DEGREES_PER_SECOND: Float = 36f
+
+fun compactBarHeightFor(size: CompactPlayerSize): Dp = when (size) {
+    CompactPlayerSize.SMALL -> 56.dp
+    CompactPlayerSize.DEFAULT -> LayoutTokens().nowPlayingBarHeight
+    CompactPlayerSize.LARGE -> 76.dp
+}
+
 fun resolveNowPlayingLayout(
     nowPlaying: StyleNowPlaying,
     buttonTokens: ControlButtonTokens = ControlButtonTokens(),
     progressTokens: ProgressTokens = DefaultProgressTokens,
+    colorResolver: (StyleColorChoice) -> Color = { choice ->
+        resolveStyleColorChoice(choice, DefaultStyleTokens.colors)
+    },
+    thumbnailSize: Dp = ImageryTokens().listThumbSize,
+    capabilities: CompactPlayerCapabilities = CompactPlayerCapabilities(),
 ): ResolvedNowPlayingLayout = ResolvedNowPlayingLayout(
-    compact = nowPlaying.compact.resolvePlayer(bottomDocked = true, buttonTokens, progressTokens),
+    compact = nowPlaying.compact.resolvePlayer(
+        bottomDocked = true,
+        buttonTokens = buttonTokens,
+        progressTokens = progressTokens,
+        colorResolver = colorResolver,
+        thumbnailSize = thumbnailSize,
+        capabilities = capabilities,
+    ),
     expanded = OrientationPair(
-        portrait = nowPlaying.expanded.portrait.resolvePlayer(bottomDocked = false, buttonTokens, progressTokens),
-        landscape = nowPlaying.expanded.landscape.resolvePlayer(bottomDocked = false, buttonTokens, progressTokens),
+        portrait = nowPlaying.expanded.portrait.resolvePlayer(
+            bottomDocked = false,
+            buttonTokens = buttonTokens,
+            progressTokens = progressTokens,
+            colorResolver = colorResolver,
+        ),
+        landscape = nowPlaying.expanded.landscape.resolvePlayer(
+            bottomDocked = false,
+            buttonTokens = buttonTokens,
+            progressTokens = progressTokens,
+            colorResolver = colorResolver,
+        ),
     ),
 )
 
@@ -139,15 +233,77 @@ private fun StyleCompactPlayer.resolvePlayer(
     bottomDocked: Boolean,
     buttonTokens: ControlButtonTokens,
     progressTokens: ProgressTokens,
-): ResolvedNowPlayingPlayer =
-    resolvePlayer(blocks, buttons, text, progress, topBar, bottomDocked, buttonTokens, progressTokens)
+    colorResolver: (StyleColorChoice) -> Color,
+    thumbnailSize: Dp,
+    capabilities: CompactPlayerCapabilities,
+): ResolvedNowPlayingPlayer {
+    val margins = ResolvedInsets(
+        top = geometry.margins.top.dp,
+        start = geometry.margins.start.dp,
+        end = geometry.margins.end.dp,
+        bottom = geometry.margins.bottom.dp,
+    )
+    val thumbnailCorner: Dp? = when (thumbnail.shape) {
+        ThumbnailShape.SQUARE -> 0.dp
+        ThumbnailShape.CIRCLE -> thumbnailSize * 0.5f
+        ThumbnailShape.ROUNDED -> thumbnail.cornerPercent?.let { percent -> thumbnailSize * (percent / 100f) }
+    }
+    val chrome = ResolvedCompactChrome(
+        geometry = ResolvedCompactGeometry(
+            size = geometry.size,
+            barHeight = compactBarHeightFor(geometry.size),
+            margins = margins,
+            cornerRadius = geometry.cornerRadiusDp.dp,
+            leftHanded = geometry.leftHanded,
+        ),
+        thumbnail = ResolvedThumbnail(
+            shape = thumbnail.shape,
+            cornerRadius = thumbnailCorner,
+            clickTogglesPlayPause = thumbnail.clickTogglesPlayPause,
+            showPauseButton = thumbnail.showPauseButton,
+            degreesPerSecond = when (thumbnail.rotation) {
+                ThumbnailRotation.NONE -> 0f
+                ThumbnailRotation.SLOW -> SLOW_THUMBNAIL_ROTATION_DEGREES_PER_SECOND
+                ThumbnailRotation.FAST -> FAST_THUMBNAIL_ROTATION_DEGREES_PER_SECOND
+            },
+        ),
+        seek = ResolvedSeek(
+            backMs = seek.backSeconds * 1000L,
+            forwardMs = seek.forwardSeconds * 1000L,
+        ),
+        buttonColor = buttonColor?.let(colorResolver),
+        capabilities = capabilities,
+    )
+    return resolvePlayer(
+        blocks = blocks,
+        buttons = buttons,
+        text = text,
+        progress = progress,
+        topBar = topBar,
+        bottomDocked = bottomDocked,
+        buttonTokens = buttonTokens,
+        progressTokens = progressTokens,
+        colorResolver = colorResolver,
+    ).copy(compactChrome = chrome)
+}
 
 private fun StyleExpandedPlayer.resolvePlayer(
     bottomDocked: Boolean,
     buttonTokens: ControlButtonTokens,
     progressTokens: ProgressTokens,
+    colorResolver: (StyleColorChoice) -> Color,
 ): ResolvedNowPlayingPlayer =
-    resolvePlayer(blocks, buttons, text, progress, topBar, bottomDocked, buttonTokens, progressTokens)
+    resolvePlayer(
+        blocks = blocks,
+        buttons = buttons,
+        text = text,
+        progress = progress,
+        topBar = topBar,
+        bottomDocked = bottomDocked,
+        buttonTokens = buttonTokens,
+        progressTokens = progressTokens,
+        colorResolver = colorResolver,
+    )
 
 private fun resolvePlayer(
     blocks: List<NowPlayingBlock>,
@@ -158,6 +314,7 @@ private fun resolvePlayer(
     bottomDocked: Boolean,
     buttonTokens: ControlButtonTokens,
     progressTokens: ProgressTokens,
+    colorResolver: (StyleColorChoice) -> Color,
 ): ResolvedNowPlayingPlayer {
     val secondaryActions = blocks
         .filter { it.visible && (it.kind == NowPlayingBlockKind.QUEUE || it.kind == NowPlayingBlockKind.LYRICS) }
@@ -199,15 +356,27 @@ private fun resolvePlayer(
                 )
             },
         text = text,
-        progress = ResolvedProgress(
-            appearance = progress.appearance,
-            heightDp = progressTokens.clampHeight(progress.appearance, progress.heightDp.dp),
-            showRemainingTime = progress.showRemainingTime,
-            bottomDocked = bottomDocked,
-            trackColor = progressTokens.trackColor,
-            activeColor = progressTokens.activeColor,
-            labelStyle = progressTokens.labelStyle,
-        ),
+        progress = resolveProgress(progress, bottomDocked, progressTokens, colorResolver),
         artHost = if (artworkVisible) ResolvedArtHost(lyricsAvailable = lyricsVisible) else null,
+    )
+}
+
+private fun resolveProgress(
+    progress: StyleProgress,
+    bottomDocked: Boolean,
+    progressTokens: ProgressTokens,
+    colorResolver: (StyleColorChoice) -> Color,
+): ResolvedProgress {
+    val chosenActive = progress.color?.let(colorResolver) ?: progressTokens.activeColor
+    val track = if (progress.invertColors) chosenActive else progressTokens.trackColor
+    val active = if (progress.invertColors) progressTokens.trackColor else chosenActive
+    return ResolvedProgress(
+        appearance = progress.appearance,
+        heightDp = progressTokens.clampHeight(progress.appearance, progress.heightDp.dp),
+        showRemainingTime = progress.showRemainingTime,
+        bottomDocked = bottomDocked,
+        trackColor = track,
+        activeColor = active,
+        labelStyle = progressTokens.labelStyle,
     )
 }

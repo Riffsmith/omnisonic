@@ -13,6 +13,13 @@ Confidence:
 - [VERIFIED] `SinkProcessorChainFactory.create()` produces a NEW chain per engine (two engines never share stateful processors) and re-applies the latest `ProcessorConfig`; `updateConfig` also applies to the active chain so settings changes are immediate. An engine swap picks up the new chain and carries settings (replay-gain factor verified across `applyEngineConfig`).
 - [UNKNOWN] On-device audible verification of fades and replay-gain (needs hardware; Robolectric measures the pipeline the sink delegates to).
 
+2026-12-23 update: `FadeAudioProcessor` was removed from the chain. The pause/resume
+short fade could not be made audible where it mattered: `DefaultAudioSink` writes
+decoded frames ahead of the playback head, so a fade-out armed at pause time lands in
+the AudioTrack buffer behind already-buffered full-gain audio (inaudible at pause) and
+plays back as a dip-to-silence right before the newly armed fade-in on resume. User
+pause/resume now use plain engine pause/play, matching other clients.
+
 Date: 2026-11-01
 
 Links: docs/omnisonic/playback/exposed-player.md, docs/omnisonic/playback/stream-cache-identity.md, ../decisions.md.

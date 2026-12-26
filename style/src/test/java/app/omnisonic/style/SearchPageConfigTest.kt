@@ -11,7 +11,7 @@ class SearchPageConfigTest {
 
         assertThat(config).isEqualTo(SearchPageConfig.DEFAULT)
         assertThat(config.chipLayout).isEqualTo(FilterChipLayout.SINGLE_LINE)
-        assertThat(config.autofocusOnEntry).isTrue()
+        assertThat(config.autofocusOnEntry).isFalse()
         assertThat(config.showRecentSearches).isTrue()
     }
 

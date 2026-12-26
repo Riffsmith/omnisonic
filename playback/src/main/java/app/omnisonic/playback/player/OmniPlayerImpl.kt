@@ -31,7 +31,6 @@ import app.omnisonic.playback.api.stream.NoStreamResolver
 import app.omnisonic.playback.api.stream.ResolvedStream
 import app.omnisonic.playback.api.stream.StreamResolver
 import app.omnisonic.playback.cache.PlaybackCacheManager
-import app.omnisonic.playback.settings.PlaybackSettingsStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -82,7 +81,6 @@ class OmniPlayerImpl(
     private val bridge: QueueAwareBridge
     private val exposed: OmniForwardingPlayer
     private val mainHandler: Handler
-    private val fadePauseAction: Runnable
     private val settingsJobs = mutableListOf<Job>()
     private var startJob: Job? = null
     private var listener: OmniPlayerListener? = null
@@ -93,7 +91,6 @@ class OmniPlayerImpl(
     private var resolver: StreamResolver = NoStreamResolver
     private var speed = 1f
     private var pitch = 1f
-    private var shortFadeMs = PlaybackSettingsStore.DEFAULT_SHORT_FADE_MS
     private var userPreampDb = 0f
     private var peqConfig: PeqConfig? = null
     private var replayGainLinear = 1f
@@ -102,6 +99,15 @@ class OmniPlayerImpl(
     private var authRetried = false
     private var pausedAtMs: Long? = null
     private var released = false
+    private var startPending = false
+    private var pendingStart: PendingStart? = null
+    private var canceledStart: PendingStart? = null
+
+    private data class PendingStart(
+        val positionMs: Long,
+        val useStreamPosition: Boolean,
+        val applyReplayGain: Boolean,
+    )
 
     private val engineListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -142,7 +148,8 @@ class OmniPlayerImpl(
                         return@launch
                     }
                     currentStream = fresh
-                    startSafely(fresh, position, playWhenReady)
+                    // A pause while re-resolving keeps the stream loaded but silent.
+                    startSafely(fresh, position, playWhenReady && pausedAtMs == null)
                 }
                 return
             }
@@ -187,7 +194,6 @@ class OmniPlayerImpl(
         bridge = QueueAwareBridge(engine.player.applicationLooper, queuePort.queueState, this)
         exposed = OmniForwardingPlayer(queuePort.queueState, queuePort, bridge) { release() }
         mainHandler = Handler(engine.player.applicationLooper)
-        fadePauseAction = Runnable { pause() }
         engine.player.addListener(engineListener)
         observeSettings()
         observeQueue()
@@ -202,15 +208,47 @@ class OmniPlayerImpl(
         currentStream = stream
         authRetried = false
         pausedAtMs = null
+        canceledStart = null
         if (hadCurrent) clearPrepared()
-        startJob?.cancel()
-        mainHandler.removeCallbacks(fadePauseAction)
         bridge.clearPublishedError()
+        launchStart(
+            positionMs = 0L,
+            useStreamPosition = true,
+            applyReplayGain = true,
+            playWhenReady = true,
+        )
+    }
+
+    /**
+     * Starts [currentStream] after any stale-stream refresh. A pause while the
+     * start is resolving cancels this job and arms [canceledStart] so the
+     * start cannot begin playback after the pause and a later resume replays it.
+     */
+    private fun launchStart(
+        positionMs: Long,
+        useStreamPosition: Boolean,
+        applyReplayGain: Boolean,
+        playWhenReady: Boolean,
+    ) {
+        val stream = currentStream ?: return
+        val entry = currentEntry ?: return
+        startJob?.cancel()
+        val spec = PendingStart(positionMs, useStreamPosition, applyReplayGain)
+        pendingStart = spec
+        startPending = true
         startJob = externalScope.launch {
-            val playable = reResolveIfStale(stream) ?: return@launch
-            currentStream = playable
-            applyReplayGainFor(entry)
-            startSafely(playable, playable.startPositionMs, playWhenReady = true)
+            try {
+                val playable = reResolveIfStale(stream) ?: return@launch
+                currentStream = playable
+                if (spec.applyReplayGain) applyReplayGainFor(entry)
+                val from = if (spec.useStreamPosition) playable.startPositionMs else spec.positionMs
+                startSafely(playable, from, playWhenReady)
+            } finally {
+                if (pendingStart === spec) {
+                    pendingStart = null
+                    startPending = false
+                }
+            }
         }
     }
 
@@ -231,12 +269,31 @@ class OmniPlayerImpl(
 
     override fun pause() {
         if (released) return
+        if (startPending) {
+            startJob?.cancel()
+            startJob = null
+            canceledStart = pendingStart
+            pendingStart = null
+            startPending = false
+        }
         pausedAtMs = clock()
         engine.player.pause()
     }
 
     override fun resume() {
         if (released) return
+        val canceled = canceledStart
+        if (canceled != null) {
+            canceledStart = null
+            pausedAtMs = null
+            launchStart(
+                positionMs = canceled.positionMs,
+                useStreamPosition = canceled.useStreamPosition,
+                applyReplayGain = canceled.applyReplayGain,
+                playWhenReady = true,
+            )
+            return
+        }
         val stream = currentStream
         val pausedAt = pausedAtMs
         pausedAtMs = null
@@ -244,13 +301,12 @@ class OmniPlayerImpl(
         if (stream != null && pausedAt != null && now - pausedAt >= RESUME_REFRESH_AFTER_MS &&
             stream.isStale(now)
         ) {
-            startJob?.cancel()
-            val position = engine.player.currentPosition.coerceAtLeast(0L)
-            startJob = externalScope.launch {
-                val fresh = reResolveIfStale(stream) ?: return@launch
-                currentStream = fresh
-                startSafely(fresh, position, playWhenReady = true)
-            }
+            launchStart(
+                positionMs = engine.player.currentPosition.coerceAtLeast(0L),
+                useStreamPosition = false,
+                applyReplayGain = false,
+                playWhenReady = true,
+            )
             return
         }
         engine.player.play()
@@ -260,7 +316,9 @@ class OmniPlayerImpl(
         if (released) return
         startJob?.cancel()
         startJob = null
-        mainHandler.removeCallbacks(fadePauseAction)
+        startPending = false
+        pendingStart = null
+        canceledStart = null
         engine.player.pause()
         engine.player.clearMediaItems()
         currentEntry = null
@@ -310,32 +368,13 @@ class OmniPlayerImpl(
         pushConfig()
     }
 
-    override fun fadePause() {
-        if (released) return
-        if (shortFadeMs <= 0L || !engine.player.isPlaying) {
-            pause()
-            return
-        }
-        processors.fade.beginFadeOut(shortFadeMs)
-        mainHandler.postDelayed(fadePauseAction, shortFadeMs)
-    }
-
-    override fun fadeResume() {
-        if (released) return
-        mainHandler.removeCallbacks(fadePauseAction)
-        if (shortFadeMs <= 0L) {
-            resume()
-            return
-        }
-        processors.fade.beginFadeIn(shortFadeMs)
-        resume()
-    }
-
     override fun applyEngineConfig(config: EngineConfig) {
         if (released || config == engineConfig) return
         startJob?.cancel()
         startJob = null
-        mainHandler.removeCallbacks(fadePauseAction)
+        startPending = false
+        pendingStart = null
+        canceledStart = null
 
         val oldEngine = engine
         val oldPlayer = oldEngine.player
@@ -387,6 +426,9 @@ class OmniPlayerImpl(
         mainHandler.removeCallbacksAndMessages(null)
         startJob?.cancel()
         startJob = null
+        startPending = false
+        pendingStart = null
+        canceledStart = null
         settingsJobs.forEach(Job::cancel)
         settingsJobs.clear()
         listener = null
@@ -476,16 +518,14 @@ class OmniPlayerImpl(
                 settings.cacheFirst,
                 settings.mono,
                 settings.preampDb,
-                settings.shortFadeMs,
                 settings.cacheSizeBytes,
-            ) { cacheFirst, mono, preampDb, fadeMs, cacheSizeBytes ->
-                SettingsSnapshot(cacheFirst, mono, preampDb, fadeMs, cacheSizeBytes)
+            ) { cacheFirst, mono, preampDb, cacheSizeBytes ->
+                SettingsSnapshot(cacheFirst, mono, preampDb, cacheSizeBytes)
             }.collect { snapshot ->
                 cacheManager.defaultCacheFirst = snapshot.cacheFirst
                 cacheManager.applyMaxBytes(snapshot.cacheSizeBytes)
                 monoEnabled = snapshot.mono
                 userPreampDb = snapshot.preampDb
-                shortFadeMs = snapshot.shortFadeMs
                 pushConfig()
             }
         }
@@ -521,7 +561,7 @@ class OmniPlayerImpl(
                 startJob = externalScope.launch {
                     val fresh = reResolveIfStale(nextStream) ?: return@launch
                     currentStream = fresh
-                    startSafely(fresh, position, playWhenReady)
+                    startSafely(fresh, position, playWhenReady && pausedAtMs == null)
                 }
             }
             return
@@ -565,7 +605,6 @@ class OmniPlayerImpl(
     }
 
     private fun startCurrentStream(stream: ResolvedStream, fromPositionMs: Long, playWhenReady: Boolean) {
-        processors.fade.flush()
         val player = engine.player as ExoPlayer
         val sources = buildList {
             add(mediaSourceFor(stream))
@@ -657,7 +696,6 @@ class OmniPlayerImpl(
         val cacheFirst: Boolean,
         val mono: Boolean,
         val preampDb: Float,
-        val shortFadeMs: Long,
         val cacheSizeBytes: Long,
     )
 }

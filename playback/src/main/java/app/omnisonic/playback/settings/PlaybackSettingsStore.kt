@@ -49,7 +49,6 @@ object PlaybackPrefs {
     val NOTIF_SLOT_3 = stringPreferencesKey("engine.notification_action_3")
     val NOTIF_SLOT_4 = stringPreferencesKey("engine.notification_action_4")
     val NOTIF_SLOT_5 = stringPreferencesKey("engine.notification_action_5")
-    val SHORT_FADE_MS = longPreferencesKey("engine.short_fade_ms")
 }
 
 class PlaybackSettingsStore(
@@ -114,10 +113,6 @@ class PlaybackSettingsStore(
             }
         }
 
-    override val shortFadeMs: Flow<Long> = dataStore.data
-        .catch { emit(emptyPreferences()) }
-        .map { prefs -> prefs[PlaybackPrefs.SHORT_FADE_MS] ?: DEFAULT_SHORT_FADE_MS }
-
     suspend fun setOffloadMode(value: OffloadMode) = writeEnum(PlaybackPrefs.OFFLOAD_NAME, PlaybackPrefs.OFFLOAD, value)
     suspend fun setReplayGainMode(value: ReplayGainMode) = writeEnum(PlaybackPrefs.RG_MODE_NAME, PlaybackPrefs.RG_MODE, value)
     suspend fun setReplayGainNormalisation(value: RgNormalisation) = writeEnum(PlaybackPrefs.RG_NORM_NAME, PlaybackPrefs.RG_NORM, value)
@@ -142,8 +137,6 @@ class PlaybackSettingsStore(
             }
         }
     }
-
-    suspend fun setShortFadeMs(value: Long) = edit { it[PlaybackPrefs.SHORT_FADE_MS] = value }
 
     private suspend fun edit(block: (MutablePreferences) -> Unit) {
         dataStore.edit(block)
@@ -182,7 +175,6 @@ class PlaybackSettingsStore(
 
     companion object {
         const val DEFAULT_CACHE_SIZE_BYTES = 512L * 1024L * 1024L
-        const val DEFAULT_SHORT_FADE_MS = 120L
 
         fun create(context: Context): PlaybackSettingsStore {
             val store = PreferenceDataStoreFactory.create(

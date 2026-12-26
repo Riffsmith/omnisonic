@@ -118,6 +118,7 @@ class StyleEditorViewModelTest {
             "appearance",
             "home",
             "library",
+            "navigation",
             "nowPlaying",
             "importExport",
             "advanced",

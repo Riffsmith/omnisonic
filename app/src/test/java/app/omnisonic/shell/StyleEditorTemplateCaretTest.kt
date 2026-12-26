@@ -164,12 +164,12 @@ class StyleEditorTemplateCaretTest {
             .performSemanticsAction(SemanticsActions.SetSelection) { it(5, 5, false) }
         assertThat(selectionOf("Title")).isEqualTo(TextRange(5))
 
-        composeRule.onNodeWithContentDescription("Player: Expanded, portrait").performClick()
+        composeRule.onNodeWithText("Expanded (Portrait)").performClick()
         composeRule.waitForIdle()
         // The expanded surface starts each field at its own end.
         assertThat(selectionOf("Title")).isEqualTo(TextRange("Hello world".length))
 
-        composeRule.onNodeWithContentDescription("Player: Compact").performClick()
+        composeRule.onNodeWithText("Compact").performClick()
         composeRule.waitForIdle()
         assertThat(selectionOf("Title")).isEqualTo(TextRange("Hello world".length))
     }

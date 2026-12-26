@@ -273,6 +273,4 @@ private fun fixedState(startRoute: String): ShellUiState = ShellUiState(
     startRoute = startRoute,
     onboardingComplete = true,
     hasProvider = true,
-    portraitNavOverride = null,
-    landscapeNavOverride = null,
 )

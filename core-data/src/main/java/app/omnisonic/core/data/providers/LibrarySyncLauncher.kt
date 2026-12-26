@@ -1,6 +1,7 @@
 package app.omnisonic.core.data.providers
 
 import app.omnisonic.core.data.db.OmnisonicDatabase
+import app.omnisonic.core.data.db.entity.SyncStatusEntity
 import app.omnisonic.core.data.sync.LibrarySyncControl
 import app.omnisonic.core.data.sync.LibrarySyncLastResult
 import app.omnisonic.core.data.sync.LibrarySyncOutcome
@@ -24,6 +25,18 @@ enum class LibrarySyncKind {
     FULL,
     DIFF,
 }
+
+/**
+ * App-open trigger selection: an incomplete first walk restarts as a full sync,
+ * a completed library runs a diff walk, and providers without library sync are
+ * left alone.
+ */
+internal fun librarySyncKindForAppOpen(status: SyncStatusEntity?, hasLibrarySync: Boolean): LibrarySyncKind? =
+    when {
+        !hasLibrarySync -> null
+        LibrarySyncResumePolicy.shouldResume(status, hasLibrarySync) -> LibrarySyncKind.FULL
+        else -> LibrarySyncKind.DIFF
+    }
 
 /**
  * Starts a provider's library walk without blocking the screen that asked for
@@ -135,6 +148,30 @@ class LibrarySyncLauncher(
     /** Launches the resume check off the caller's thread (app start). */
     fun resumeIncomplete() {
         scope.launch { resumeIncompleteNow() }
+    }
+
+    /** Launches the foreground refresh off the caller's thread (app open). */
+    fun syncOnAppOpen() {
+        scope.launch { syncOnAppOpenNow() }
+    }
+
+    /**
+     * App-open refresh: an incomplete first walk restarts as a full sync, and
+     * a provider whose full sync already completed runs a diff walk so new
+     * library media appears without a manual sync. The run gate skips a
+     * provider whose walk is live.
+     */
+    suspend fun syncOnAppOpenNow() {
+        database.providerDao().selectAll().forEach { row ->
+            val status = database.syncStatusDao().selectByProvider(row.id)
+            val kind = librarySyncKindForAppOpen(status, traitsFor(row.api).hasLibrarySync) ?: return@forEach
+            if (kind == LibrarySyncKind.FULL) {
+                logger.info(TAG, "resuming the incomplete initial sync for provider ${row.id}")
+            } else {
+                logger.info(TAG, "starting the app-open sync for provider ${row.id}")
+            }
+            start(row.id, kind)
+        }
     }
 
     /**
